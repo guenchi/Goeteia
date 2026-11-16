@@ -1,0 +1,36 @@
+# driver	fixture	len	pos	val	why chosen (on 57868e4)
+gltf	glb-quad	1	16	0	js trap at STR@44:7<F9v@377:42<Fd2@438:1660; wasm trap at string->json<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	8	19	255	js trap at STR@44:7<F9v@377:42<Fd2@438:1660; wasm trap at string->json<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	20	0	js refused naming #f; wasm refused naming #f
+gltf	glb-quad	8	53	255	js trap at VEC@46:7<Fd2@438:2882<@442:673; wasm trap at gltf-parse<fwasm-function[485]:0x4ea29<$guard-body
+gltf	glb-quad	1	55	49	js trap at OOB@39:22<IX@40:46<AR@41:19; wasm trap at gltf-parse<fwasm-function[485]:0x4ea29<$guard-body
+gltf	glb-quad	1	58	0	js trap at VEC@46:7<Fd2@438:2882<@442:673
+gltf	glb-quad	1	69	0	js trap at VEC@46:7<@438:2718<Fd2@438:2873
+gltf	glb-quad	1	73	116	js trap at VEC@46:7<@438:2718<Fd2@438:2873
+gltf	glb-quad	1	77	49	wasm trap at fwasm-function[478]:0x4defd<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	83	0	js trap at VEC@46:7<@438:1780<IC@24:8; wasm trap at fwasm-function[478]:0x4def0<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	87	116	js trap at VEC@46:7<@438:1780<IC@24:8; wasm trap at fwasm-function[478]:0x4def0<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	99	49	wasm trap at fwasm-function[478]:0x4df4e<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	104	0	js trap at VEC@46:7<@438:2317<IC@24:8; wasm trap at fwasm-function[478]:0x4df41<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	109	116	js trap at VEC@46:7<@438:2317<IC@24:8; wasm trap at fwasm-function[478]:0x4df41<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	115	0	js trap at VEC@46:7<@438:2102<@438:2313; wasm trap at fwasm-function[478]:0x4df9a<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	8	117	255	js trap at VEC@46:7<@438:2102<@438:2313; wasm trap at fwasm-function[478]:0x4df9a<gltf-parse<fwasm-function[485]:0x4ea29
+gltf	glb-quad	1	130	0	js trap at I31@11:7<IU@12:13<IX@40:20; wasm trap at gfx/gltf:$acc-info<gfx/gltf:$attr-info<gfx/gltf:$build-prim
+gltf	glb-quad	1	178	51	wasm trap at gfx/gltf:$acc-info<gfx/gltf:$build-prim<fwasm-function[478]:0x4dff4
+gltf	glb-quad	1	185	0	js trap at VEC@46:7<Fbw@406:62<Fd0@436:59
+gltf	glb-quad	8	186	255	js trap at VEC@46:7<Fbw@406:62<Fd0@436:59
+gltf	glb-quad	1	214	0	wasm trap at $bn-eq2<gfx/gltf:$deq<gfx/gltf:$build-prim
+gltf	glb-quad	1	235	0	js trap at F6k@285:1567<JMUL@1434:667<Fd1@437:2337; wasm trap at $bn-mul2<gfx/gltf:$build-prim<fwasm-function[478]:0x4dff4
+gltf	glb-quad	8	240	255	js trap at F6k@285:1567<JMUL@1434:667<Fd1@437:2337; wasm trap at $bn-mul2<gfx/gltf:$build-prim<fwasm-function[478]:0x4dff4
+gltf	glb-quad	8	317	255	wasm trap at $bn-eq2<gfx/gltf:$deq<gfx/gltf:$build-prim
+gltf	glb-quad	8	361	255	js trap at I31@11:7<IU@12:13<IX@40:20
+gltf	glb-quad	1	366	0	wasm trap at $bn-eq2<fwasm-function[474]:0x4d2cf<gfx/gltf:$build-prim
+gltf	glb-quad	8	371	255	wasm trap at $bn-eq2<fwasm-function[474]:0x4d2cf<gfx/gltf:$build-prim
+gltf	glb-quad	1	387	0	js refused naming quotient; wasm trap at $bn-add<gfx/gltf:$build-prim<fwasm-function[478]:0x4dff4
+gltf	glb-quad	8	392	255	js refused naming quotient; wasm trap at $bn-add<gfx/gltf:$build-prim<fwasm-function[478]:0x4dff4
+gltf	glb-quad	1	415	0	js trap at VEC@46:7<Fbw@406:128<Fd0@436:59
+gltf	glb-quad	8	418	255	js trap at VEC@46:7<Fbw@406:128<Fd0@436:59; wasm trap at gfx/gltf:$acc-info<gfx/gltf:$attr-info<gfx/gltf:$build-prim
+gltf	glb-quad	8	512	255	js trap at OOB@39:22<IX@40:46<AR@41:19; wasm trap at gfx/gltf:$acc-info<gfx/gltf:$build-prim<fwasm-function[478]:0x4dff4
+gltf	glb-quad	8	588	255	js refused naming #f; wasm refused naming #f
+gltf	glb-quad	1	600	0	js trap at I31@11:7<IU@12:13<MF32R@81:54; wasm trap at $bn-add<gfx/gltf:$acc-info<gfx/gltf:$attr-info
+gltf	glb-quad	8	603	255	js trap at I31@11:7<IU@12:13<MF32R@81:54; wasm trap at $bn-add<gfx/gltf:$acc-info<gfx/gltf:$attr-info

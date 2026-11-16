@@ -665,6 +665,9 @@ run_mjs test/import-sets-name-only-what-is-there.mjs
 # through the harness's --sample mode.
 run_mjs test/decoders-never-trap.mjs
 run_mjs test/decoders-never-trap-sample.mjs
+# The same for the glTF loader (batch M55b): a sample of the mutations
+# that trapped, each refused in its name, and the two targets agreeing.
+run_mjs test/gltf-never-traps-sample.mjs
 # The first check that judges a shader by what it PUTS ON THE SCREEN
 # rather than by whether it compiles.  Stands down loudly without a
 # browser, like the one above.

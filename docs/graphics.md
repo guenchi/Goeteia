@@ -601,7 +601,14 @@ scene graph, `baseColorFactor` and metallic/roughness factors, the
 material's texture slots as references (below), embedded image data
 (`gltf-load-textures!`), cameras, skins, and animations; which of the
 material's maps `gltf-draw!` actually binds is in `docs/limits.md`
-("Maps `gltf-draw!` loads but does not draw"). Untextured
+("Maps `gltf-draw!` loads but does not draw"). Two kinds of accessor
+glTF allows are not read, and an asset holding one is refused: an
+accessor with no `bufferView` ("accessor without a bufferView is not
+supported") and a sparse accessor ("sparse accessor is not supported").
+A malformed asset -- a JSON field of the wrong type, an index or an
+extent past what it refers to, a GLB with no JSON chunk -- is refused
+with who `gltf`, the field named ("accessors[2].componentType"), never
+read past. Untextured
 the stride follows the ATTRIBUTES the asset carries, never the
 material: position+normal alone is 24 bytes, a `TEXCOORD_0` (or
 anything past it) adds the 8-byte uv slot, `TANGENT`, `COLOR_0`

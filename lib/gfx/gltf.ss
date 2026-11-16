@@ -360,6 +360,75 @@
   ;; ---- the JSON side ----
   (define ($or0 v) (if v v 0))
 
+  ;; ---- the typed reading of the JSON (ledger R98) ----
+  ;; Every value the loader takes from the file's JSON passes through
+  ;; one of these, which checks its type and range and refuses with who
+  ;; gltf, naming the field ("accessors[2].componentType") and the value
+  ;; found.  The path is a list of keys and indices, spelled out only
+  ;; when a refusal needs it; the checks run once per field, at parse.
+  (define ($jpath path)
+    (let loop ((p path) (acc "") (first #t))
+      (cond ((null? p) acc)
+            ((string? (car p))
+             (loop (cdr p) (if first (car p) (string-append acc "." (car p))) #f))
+            (else
+             (loop (cdr p)
+                   (string-append acc "[" (number->string (car p)) "]") #f)))))
+  (define ($jbad what path v) (error 'gltf what ($jpath path) v))
+  ;; an object is an alist of string keys (web json); an array a vector
+  (define ($j-object? v)
+    (and (list? v)
+         (let all ((l v))
+           (or (null? l) (and (pair? (car l)) (string? (caar l)) (all (cdr l)))))))
+  (define ($j-obj v path)
+    (if ($j-object? v) v ($jbad "not an object" path v)))
+  (define ($j-arr v path)
+    (if (vector? v) v ($jbad "not an array" path v)))
+  ;; a count, an index or an offset: an exact integer from 0, and a
+  ;; fixnum, so that sums of them stay addresses
+  (define ($j-nat v path)
+    (if (and (fixnum? v) (>= v 0)) v ($jbad "not a non-negative integer" path v)))
+  (define ($j-nat-or v default path)
+    (if v ($j-nat v path) default))
+  ;; a finite real: v - v is 0.0 for a finite flonum, NaN otherwise
+  (define ($j-real v path)
+    (if (and (real? v) (or (not (flonum? v)) (fl=? (fl- v v) 0.0)))
+        v
+        ($jbad "not a finite number" path v)))
+  (define ($j-str v path)
+    (if (string? v) v ($jbad "not a string" path v)))
+  (define ($j-enum v choices path)
+    (if (member v choices) v ($jbad "not one of the values allowed" path v)))
+  ;; element i of the array arr, i checked against its length
+  (define ($j-elt arr i path)
+    (let ((i ($j-nat i path)))
+      (if (< i (vector-length arr))
+          (vector-ref arr i)
+          ($jbad "index out of range" path i))))
+  ;; element i of the top-level array json[key]: an accessor, a node
+  (define ($j-top json key i)
+    ($j-elt ($j-arr (json-ref json key) (list key)) i (list key i)))
+  ;; the length of the top-level array json[key], 0 when it is absent
+  (define ($j-count json key)
+    (let ((v (json-ref json key)))
+      (if v (vector-length ($j-arr v (list key))) 0)))
+  ;; an index kept to be used later, checked now against the length n
+  ;; of the array it indexes, as $j-elt checks one used at once
+  (define ($j-index v n path)
+    (let ((i ($j-nat v path)))
+      (if (< i n) i ($jbad "index out of range" path i))))
+  (define ($j-index-or v default n path)
+    (if v ($j-index v n path) default))
+  ;; the n numbers of a JSON array, checked, as a vector
+  (define ($j-reals v n path)
+    (let ((a ($j-arr v path)))
+      (unless (= (vector-length a) n) ($jbad "wrong number of elements" path a))
+      (let loop ((i 0))
+        (when (< i n) ($j-real (vector-ref a i) (append path (list i))) (loop (+ i 1))))
+      a))
+  ;; where the BIN chunk lies, set by gltf-parse: its address and length
+  (define $bin-span (vector 0 0))
+
   ;; EXT_meshopt_compression: a compressed bufferView's bytes decode
   ;; once into fresh staging, and accessors read the decoded data.
   ;; $mo-bases[bvidx] = decoded staging base, or #f (uncompressed)
@@ -372,20 +441,30 @@
           (else (error 'gltf "meshopt mode" m))))
 
   (define ($gltf-meshopt! json bin)
-    (let* ((bvs (json-ref json "bufferViews"))
+    (let* ((bvs (let ((v (json-ref json "bufferViews")))
+                  (and v ($j-arr v '("bufferViews")))))
            (n (if bvs (vector-length bvs) 0))
            (bases (make-vector n #f)))
       (let bv ((i 0))
         (when (< i n)
-          (let ((ext (json-ref (vector-ref bvs i)
+          (let ((ext (json-ref ($j-obj (vector-ref bvs i) (list "bufferViews" i))
                                "extensions" "EXT_meshopt_compression")))
             (when ext
-              (let* ((count (json-ref ext "count"))
-                     (stride (json-ref ext "byteStride"))
-                     (mode ($mo-mode (json-ref ext "mode")))
-                     (filt (let ((f (json-ref ext "filter"))) (if f f "NONE")))
-                     (src (+ bin ($or0 (json-ref ext "byteOffset"))))
-                     (slen (json-ref ext "byteLength"))
+              (let* ((path (lambda (k) (list "bufferViews" i "extensions"
+                                             "EXT_meshopt_compression" k)))
+                     (count ($j-nat (json-ref ext "count") (path "count")))
+                     (stride ($j-nat (json-ref ext "byteStride") (path "byteStride")))
+                     (mode ($mo-mode ($j-str (json-ref ext "mode") (path "mode"))))
+                     (filt (let ((f (json-ref ext "filter")))
+                             (if f ($j-str f (path "filter")) "NONE")))
+                     (off ($j-nat-or (json-ref ext "byteOffset") 0 (path "byteOffset")))
+                     (slen ($j-nat (json-ref ext "byteLength") (path "byteLength")))
+                     (src (begin
+                            ;; the compressed bytes lie in the BIN chunk
+                            (unless (and bin (<= (+ off slen) (vector-ref $bin-span 1)))
+                              ($jbad "compressed bytes outside the BIN chunk"
+                                     (path "byteLength") slen))
+                            (+ bin off)))
                      (dst (fx-alloc! (* count stride))))
                 (case mode
                   ((attr) (meshopt-vertex! src slen dst count stride))
@@ -399,39 +478,85 @@
                   (meshopt-filter-quat! dst count stride))
                  ((string=? filt "EXPONENTIAL")
                   (meshopt-filter-exp! dst count stride)))
-                (vector-set! bases i dst))))
+                ;; the decoded view and its size, which the accessors
+                ;; reading it are bounded by
+                (vector-set! bases i (cons dst (* count stride))))))
           (bv (+ i 1))))
       (set-car! $mo-bases bases)))
 
   ;; the staging base of bufferView bvidx: decoded when compressed
+  ;; (base . size), or #f
   (define ($mo-base bvidx)
     (let ((b (car $mo-bases)))
       (and b (< bvidx (vector-length b)) (vector-ref b bvidx))))
 
   ;; accessor index -> (abs-offset stride count comp-type)
+;; Every field is read through the typed layer, and the accessor's
+  ;; extent -- byteOffset + stride * (count - 1) + one element -- is
+  ;; checked against its bufferView, and the bufferView against the BIN
+  ;; chunk (or a decoded meshopt view against its size), before anything
+  ;; is read from memory: a count or an offset is a field like any other
+  ;; (ledger R98).
   (define ($acc-info json bin idx tight)
-    (let* ((acc (vector-ref (json-ref json "accessors") idx))
-           (bvidx (json-ref acc "bufferView"))
-           (bv (vector-ref (json-ref json "bufferViews") bvidx))
-           (stride (let ((s (json-ref bv "byteStride")))
-                     (if s s tight)))
-           (mob ($mo-base bvidx)))
+    (let* ((acc ($j-obj ($j-top json "accessors" idx) (list "accessors" idx)))
+           (path (lambda (k) (list "accessors" idx k)))
+           ;; two kinds of accessor glTF allows and this loader does not
+           ;; read, refused as such before any other field: one with no
+           ;; bufferView (its elements are zeros, a sparse part may set
+           ;; some), and a sparse one, whose overrides would otherwise be
+           ;; dropped without a word (ledger R104)
+           (bvidx (begin
+                    (when (json-ref acc "sparse")
+                      (error 'gltf "sparse accessor is not supported"
+                             ($jpath (list "accessors" idx))))
+                    (unless (json-ref acc "bufferView")
+                      (error 'gltf "accessor without a bufferView is not supported"
+                             ($jpath (list "accessors" idx))))
+                    ($j-nat (json-ref acc "bufferView") (path "bufferView"))))
+           (bv ($j-obj ($j-top json "bufferViews" bvidx) (list "bufferViews" bvidx)))
+           (bvpath (lambda (k) (list "bufferViews" bvidx k)))
+           (ct ($j-enum (json-ref acc "componentType")
+                        '(5120 5121 5122 5123 5125 5126) (path "componentType")))
+           (count ($j-nat (json-ref acc "count") (path "count")))
+           (ncomp (let ((t ($j-str (json-ref acc "type") (path "type"))))
+                    (cond ((string=? t "SCALAR") 1) ((string=? t "VEC2") 2)
+                          ((string=? t "VEC3") 3) ((string=? t "VEC4") 4)
+                          ((string=? t "MAT2") 4) ((string=? t "MAT3") 9)
+                          ((string=? t "MAT4") 16)
+                          (else ($jbad "not one of the values allowed" (path "type") t)))))
+           (elem (* ncomp (case ct ((5126 5125) 4) ((5123 5122) 2) (else 1))))
+           (bstride (let ((s (json-ref bv "byteStride")))
+                      (and s ($j-nat s (bvpath "byteStride")))))
+           (stride (if bstride bstride tight))
+           (aoff ($j-nat-or (json-ref acc "byteOffset") 0 (path "byteOffset")))
+           (voff ($j-nat-or (json-ref bv "byteOffset") 0 (bvpath "byteOffset")))
+           (vlen ($j-nat (json-ref bv "byteLength") (bvpath "byteLength")))
+           (mob ($mo-base bvidx))
+           (span (if (= count 0) 0 (+ aoff (* (if bstride bstride elem) (- count 1)) elem))))
+      (unless (<= span (if mob (cdr mob) vlen))
+        ($jbad "accessor runs past its bufferView" (path "count") count))
+      (unless (or mob (and bin (<= (+ voff vlen) (vector-ref $bin-span 1))))
+        ($jbad "bufferView runs past the BIN chunk" (bvpath "byteLength") vlen))
       (list (if mob
-                (+ mob ($or0 (json-ref acc "byteOffset")))
-                (+ bin ($or0 (json-ref bv "byteOffset"))
-                   ($or0 (json-ref acc "byteOffset"))))
+                (+ (car mob) aoff)
+                (+ bin voff aoff))
             stride
-            (json-ref acc "count")
-            (json-ref acc "componentType")
+            count
+            ct
             (and (json-ref acc "normalized") #t))))
 
   ;; the baseColorFactor as written, #f when the key is absent --
   ;; deliberately without $material-color's fallback
+  ;; material mi, through the typed layer
+  (define ($j-material json mi)
+    ($j-obj ($j-top json "materials" mi) (list "materials" mi)))
+  (define ($j-factor mat mi keys n)
+    (let ((f (apply json-ref mat keys)))
+      (and f ($j-reals f n (append (list "materials" mi) keys)))))
   (define ($material-base-factor json mi)
     (and mi
-         (let* ((mat (vector-ref (json-ref json "materials") mi))
-                (f (json-ref mat "pbrMetallicRoughness"
-                             "baseColorFactor")))
+         (let* ((mat ($j-material json mi))
+                (f ($j-factor mat mi '("pbrMetallicRoughness" "baseColorFactor") 4)))
            (and f
                 (vector ($gltf-fl (vector-ref f 0))
                         ($gltf-fl (vector-ref f 1))
@@ -466,9 +591,8 @@
     (let ((fallback (vector 1.0 1.0 1.0 1.0)))
       (if (not mi)
           fallback
-          (let* ((mat (vector-ref (json-ref json "materials") mi))
-                 (f (json-ref mat "pbrMetallicRoughness"
-                              "baseColorFactor")))
+          (let* ((mat ($j-material json mi))
+                 (f ($j-factor mat mi '("pbrMetallicRoughness" "baseColorFactor") 4)))
             (if f
                 (vector ($gltf-fl (vector-ref f 0))
                         ($gltf-fl (vector-ref f 1))
@@ -480,10 +604,13 @@
   (define ($material-mr json mi)
     (if (not mi)
         '(1.0 . 1.0)
-        (let* ((mat (vector-ref (json-ref json "materials") mi))
-               (m (json-ref mat "pbrMetallicRoughness" "metallicFactor"))
-               (r (json-ref mat "pbrMetallicRoughness"
-                            "roughnessFactor")))
+        (let* ((mat ($j-material json mi))
+               (m (let ((m (json-ref mat "pbrMetallicRoughness" "metallicFactor")))
+                    (and m ($j-real m (list "materials" mi "pbrMetallicRoughness"
+                                            "metallicFactor")))))
+               (r (let ((r (json-ref mat "pbrMetallicRoughness" "roughnessFactor")))
+                    (and r ($j-real r (list "materials" mi "pbrMetallicRoughness"
+                                            "roughnessFactor"))))))
           (cons (if m ($gltf-fl m) 1.0)
                 (if r ($gltf-fl r) 1.0)))))
   (define (gprim-metallic p) (car ($gprim-mr p)))
@@ -497,16 +624,23 @@
   (define ($tex-ref json prim get fkey)
     (let ((mi (json-ref prim "material")))
       (and mi
-           (let* ((mat (vector-ref (json-ref json "materials") mi))
+           (let* ((mat ($j-material json mi))
                   (t (get mat)))
              (and t
-                  (let* ((ti (json-ref t "index"))
-                         (tex (vector-ref (json-ref json "textures") ti))
-                         (f (and fkey (json-ref t fkey))))
+                  (let* ((path (lambda (k) (list "materials" mi "texture" k)))
+                         (t ($j-obj t (path "info")))
+                         (ti ($j-nat (json-ref t "index") (path "index")))
+                         (tex ($j-obj ($j-top json "textures" ti) (list "textures" ti)))
+                         (f (and fkey (let ((f (json-ref t fkey)))
+                                        (and f ($j-real f (path fkey)))))))
                     ($make-gtexref ti
-                                   (json-ref tex "source")
-                                   (json-ref tex "sampler")
-                                   ($or0 (json-ref t "texCoord"))
+                                   ($j-index-or (json-ref tex "source") #f
+                                                ($j-count json "images")
+                                                (list "textures" ti "source"))
+                                   ($j-index-or (json-ref tex "sampler") #f
+                                                ($j-count json "samplers")
+                                                (list "textures" ti "sampler"))
+                                   ($j-nat-or (json-ref t "texCoord") 0 (path "texCoord"))
                                    (if f ($gltf-fl f) 1.0))))))))
 
   (define ($prim-base-ref json prim)
@@ -531,8 +665,8 @@
   (define ($material-emissive json mi)
     (if (not mi)
         (vector 0.0 0.0 0.0)
-        (let* ((mat (vector-ref (json-ref json "materials") mi))
-               (f (json-ref mat "emissiveFactor")))
+        (let* ((mat ($j-material json mi))
+               (f ($j-factor mat mi '("emissiveFactor") 3)))
           (if f
               (vector ($gltf-fl (vector-ref f 0))
                       ($gltf-fl (vector-ref f 1))
@@ -544,24 +678,35 @@
     (let ((imgs (json-ref json "images")))
       (if (not imgs)
           (vector)
-          (let* ((n (vector-length imgs))
+          (let* ((imgs ($j-arr imgs '("images")))
+                 (n (vector-length imgs))
                  (out (make-vector n #f)))
             (let loop ((k 0))
               (when (< k n)
-                (let* ((img (vector-ref imgs k))
-                       (bv (vector-ref (json-ref json "bufferViews")
-                                       (json-ref img "bufferView"))))
+                (let* ((img ($j-obj (vector-ref imgs k) (list "images" k)))
+                       (bvi ($j-nat (json-ref img "bufferView") (list "images" k "bufferView")))
+                       (bv ($j-obj ($j-top json "bufferViews" bvi) (list "bufferViews" bvi)))
+                       (off ($j-nat-or (json-ref bv "byteOffset") 0
+                                       (list "bufferViews" bvi "byteOffset")))
+                       (len ($j-nat (json-ref bv "byteLength")
+                                    (list "bufferViews" bvi "byteLength"))))
+                  ;; the image's bytes lie in the BIN chunk
+                  (unless (and bin (<= (+ off len) (vector-ref $bin-span 1)))
+                    ($jbad "bufferView runs past the BIN chunk"
+                           (list "bufferViews" bvi "byteLength") len))
                   (vector-set! out k
-                               (list (+ bin ($or0 (json-ref bv "byteOffset")))
-                                     (json-ref bv "byteLength")
+                               (list (+ bin off)
+                                     len
                                      (let ((m (json-ref img "mimeType")))
-                                       (if m m "image/png")))))
+                                       (if m ($j-str m (list "images" k "mimeType"))
+                                           "image/png")))))
                 (loop (+ k 1))))
             out))))
 
   ;; node TRS (or matrix, already column-major in gltf) -> m4
-  (define ($node-matrix node)
-    (let ((m (json-ref node "matrix")))
+  (define ($node-matrix node idx)
+    (let ((m (let ((m (json-ref node "matrix")))
+               (and m ($j-reals m 16 (list "nodes" idx "matrix"))))))
       (if m
           (let ((v (make-vector 16 0.0)))
             (let loop ((i 0))
@@ -569,9 +714,12 @@
                 (vector-set! v i ($gltf-fl (vector-ref m i)))
                 (loop (+ i 1))))
             v)
-          (let* ((tr (json-ref node "translation"))
-                 (rq (json-ref node "rotation"))
-                 (sc (json-ref node "scale"))
+          (let* ((tr (let ((v (json-ref node "translation")))
+                       (and v ($j-reals v 3 (list "nodes" idx "translation")))))
+                 (rq (let ((v (json-ref node "rotation")))
+                       (and v ($j-reals v 4 (list "nodes" idx "rotation")))))
+                 (sc (let ((v (json-ref node "scale")))
+                       (and v ($j-reals v 3 (list "nodes" idx "scale")))))
                  (t (if tr
                         (m4-translate (vector-ref tr 0) (vector-ref tr 1)
                                       (vector-ref tr 2))
@@ -594,19 +742,23 @@
     (let ((ss (json-ref json "samplers")))
       (if (not ss)
           (vector)
-          (let* ((n (vector-length ss))
+          (let* ((ss ($j-arr ss '("samplers")))
+                 (n (vector-length ss))
                  (out (make-vector n #f)))
             (let loop ((i 0))
               (when (< i n)
-                (let ((sm (vector-ref ss i)))
+                (let* ((sm ($j-obj (vector-ref ss i) (list "samplers" i)))
+                       (code (lambda (k)
+                               (let ((v (json-ref sm k)))
+                                 (and v ($j-nat v (list "samplers" i k)))))))
                   ;; the filters stay #f when omitted (no default to
                   ;; fill in); the wrap modes take the spec's REPEAT
                   (vector-set! out i
                                ($make-gsampler
-                                (json-ref sm "magFilter")
-                                (json-ref sm "minFilter")
-                                (or (json-ref sm "wrapS") 10497)
-                                (or (json-ref sm "wrapT") 10497))))
+                                (code "magFilter")
+                                (code "minFilter")
+                                (or (code "wrapS") 10497)
+                                (or (code "wrapT") 10497))))
                 (loop (+ i 1))))
             out))))
 
@@ -614,13 +766,18 @@
     (let ((ts (json-ref json "textures")))
       (if (not ts)
           (vector)
-          (let* ((n (vector-length ts))
+          (let* ((ts ($j-arr ts '("textures")))
+                 (n (vector-length ts))
+                 (nimg ($j-count json "images"))
+                 (nsmp ($j-count json "samplers"))
                  (out (make-vector n #f)))
             (let loop ((i 0))
               (when (< i n)
-                (let ((t (vector-ref ts i)))
-                  (vector-set! out i (cons (json-ref t "source")
-                                           (json-ref t "sampler"))))
+                (let ((t ($j-obj (vector-ref ts i) (list "textures" i))))
+                  (vector-set! out i (cons ($j-index-or (json-ref t "source") #f nimg
+                                                        (list "textures" i "source"))
+                                           ($j-index-or (json-ref t "sampler") #f nsmp
+                                                        (list "textures" i "sampler")))))
                 (loop (+ i 1))))
             out))))
 
@@ -628,19 +785,21 @@
     (let ((cs (json-ref json "cameras")))
       (if (not cs)
           (vector)
-          (let* ((n (vector-length cs))
-                 (out (make-vector n #f))
-                 (fl (lambda (v) (and v ($gltf-fl v)))))
+          (let* ((cs ($j-arr cs '("cameras")))
+                 (n (vector-length cs))
+                 (out (make-vector n #f)))
             (let loop ((i 0))
               (when (< i n)
-                (let* ((c (vector-ref cs i))
-                       (kind (json-ref c "type"))
+                (let* ((c ($j-obj (vector-ref cs i) (list "cameras" i)))
+                       (kind (let ((k (json-ref c "type")))
+                               (and k ($j-str k (list "cameras" i "type")))))
                        (ortho? (and kind (string=? kind "orthographic")))
-                       (sub (json-ref c (if ortho?
-                                            "orthographic"
-                                            "perspective")))
+                       (sk (if ortho? "orthographic" "perspective"))
+                       (sub (let ((v (json-ref c sk)))
+                              (and v ($j-obj v (list "cameras" i sk)))))
                        (key (lambda (k)
-                              (fl (and sub (json-ref sub k))))))
+                              (let ((v (and sub (json-ref sub k))))
+                                (and v ($gltf-fl ($j-real v (list "cameras" i sk k))))))))
                   (vector-set! out i
                                (if ortho?
                                    (vector 'orthographic
@@ -658,16 +817,20 @@
   ;; matrix|#f parent camera|#f.  The camera index rides at the end
   ;; so every existing read of slots 0-11 is unchanged.
   (define ($gltf-node-table json)
-    (let* ((ns (json-ref json "nodes"))
+    (let* ((ns (let ((v (json-ref json "nodes"))) (and v ($j-arr v '("nodes")))))
            (n (if ns (vector-length ns) 0))
+           (ncam ($j-count json "cameras"))
            (out (make-vector n #f)))
       (let loop ((k 0))
         (when (< k n)
-          (let* ((nd (vector-ref ns k))
-                 (tr (json-ref nd "translation"))
-                 (rq (json-ref nd "rotation"))
-                 (sc (json-ref nd "scale"))
-                 (mx (json-ref nd "matrix"))
+          (let* ((nd ($j-obj (vector-ref ns k) (list "nodes" k)))
+                 (nums (lambda (key m)
+                         (let ((v (json-ref nd key)))
+                           (and v ($j-reals v m (list "nodes" k key))))))
+                 (tr (nums "translation" 3))
+                 (rq (nums "rotation" 4))
+                 (sc (nums "scale" 3))
+                 (mx (nums "matrix" 16))
                  (v (make-vector 13 0.0)))
             (when tr
               (vector-set! v 0 ($gltf-fl (vector-ref tr 0)))
@@ -698,7 +861,8 @@
                                     (cp (+ i 1))))
                                 m)))
             (vector-set! v 11 -1)
-            (vector-set! v 12 (json-ref nd "camera"))
+            (vector-set! v 12 ($j-index-or (json-ref nd "camera") #f ncam
+                                           (list "nodes" k "camera")))
             (vector-set! out k v))
           (loop (+ k 1))))
       ;; children point back at their parents
@@ -706,10 +870,12 @@
         (when (< k n)
           (let ((kids (json-ref (vector-ref ns k) "children")))
             (when kids
-              (let kid ((i 0))
-                (when (< i (vector-length kids))
-                  (vector-set! (vector-ref out (vector-ref kids i)) 11 k)
-                  (kid (+ i 1))))))
+              (let ((kids ($j-arr kids (list "nodes" k "children"))))
+                (let kid ((i 0))
+                  (when (< i (vector-length kids))
+                    (vector-set! ($j-elt out (vector-ref kids i) (list "nodes" k "children" i))
+                                 11 k)
+                    (kid (+ i 1)))))))
           (loop (+ k 1))))
       out))
 
@@ -842,18 +1008,23 @@
     ($trs-set! 'gltf-node-scale-set! g i 7 3 rest))
 
   (define ($gltf-skin-table json bin)
-    (let* ((sk (json-ref json "skins"))
+    (let* ((sk (let ((v (json-ref json "skins"))) (and v ($j-arr v '("skins")))))
            (n (if sk (vector-length sk) 0))
+           (nnodes ($j-count json "nodes"))
            (out (make-vector n #f)))
       (let loop ((k 0))
         (when (< k n)
-          (let* ((skin (vector-ref sk k))
-                 (js (json-ref skin "joints"))
+          (let* ((skin ($j-obj (vector-ref sk k) (list "skins" k)))
+                 (js ($j-arr (json-ref skin "joints") (list "skins" k "joints")))
                  (nj (vector-length js))
                  (joints (make-vector nj 0))
                  (ibms (make-vector nj #f))
                  (ibm-acc (json-ref skin "inverseBindMatrices"))
                  (inf (and ibm-acc ($acc-info json bin ibm-acc 64))))
+            ;; one matrix a joint is read from the accessor
+            (when (and inf (< (caddr inf) nj))
+              ($jbad "fewer inverse bind matrices than joints"
+                     (list "skins" k "inverseBindMatrices") (caddr inf)))
             ;; the ceiling is the BIG palette's, not the small one's:
             ;; a skin past 32 is still loadable, it just has to draw
             ;; through the uniform-block path (gltf-skin-shader3).
@@ -864,7 +1035,8 @@
                      nj gltf-skin-block-joints))
             (let j ((i 0))
               (when (< i nj)
-                (vector-set! joints i (vector-ref js i))
+                (vector-set! joints i ($j-index (vector-ref js i) nnodes
+                                                (list "skins" k "joints" i)))
                 (vector-set! ibms i
                              (if inf
                                  ($glb-m4 (+ (car inf) (* i (cadr inf))))
@@ -877,27 +1049,38 @@
   ;; a channel: #(node path times values); values are vec3s (or quat
   ;; 4-vectors for rotation), one per keyframe
   (define ($gltf-anim-table json bin)
-    (let* ((as (json-ref json "animations"))
+    (let* ((as (let ((v (json-ref json "animations"))) (and v ($j-arr v '("animations")))))
            (n (if as (vector-length as) 0))
+           (nnodes ($j-count json "nodes"))
            (out (make-vector n #f)))
       (let loop ((k 0))
         (when (< k n)
-          (let* ((a (vector-ref as k))
-                 (samplers (json-ref a "samplers"))
-                 (chans (json-ref a "channels"))
+          (let* ((a ($j-obj (vector-ref as k) (list "animations" k)))
+                 (samplers ($j-arr (json-ref a "samplers") (list "animations" k "samplers")))
+                 (chans ($j-arr (json-ref a "channels") (list "animations" k "channels")))
                  (nc (vector-length chans))
                  (cout (make-vector nc #f))
                  (dur 0.0))
             (let ch ((c 0))
               (when (< c nc)
-                (let* ((chan (vector-ref chans c))
-                       (smp (vector-ref samplers (json-ref chan "sampler")))
+                (let* ((cpath (lambda (key) (list "animations" k "channels" c key)))
+                       (chan ($j-obj (vector-ref chans c) (list "animations" k "channels" c)))
+                       (si (json-ref chan "sampler"))
+                       (smp ($j-obj ($j-elt samplers si (cpath "sampler"))
+                                    (list "animations" k "samplers" si)))
                        (path (string->symbol
-                              (json-ref chan "target" "path")))
+                              ($j-enum (json-ref chan "target" "path")
+                                       '("translation" "rotation" "scale" "weights")
+                                       (cpath "target.path"))))
                        ;; STEP holds the left key; CUBICSPLINE stores
                        ;; in-tangent/value/out-tangent triples per key
                        (interp (let ((s (json-ref smp "interpolation")))
                                  (cond ((not s) 'linear)
+                                       ((not (string? s))
+                                        ($jbad "not a string"
+                                               (list "animations" k "samplers" si
+                                                     "interpolation")
+                                               s))
                                        ((string=? s "STEP") 'step)
                                        ((string=? s "CUBICSPLINE") 'cubic)
                                        (else 'linear))))
@@ -927,7 +1110,17 @@
                        (kstride (if (eq? path 'weights)
                                     (* ncomp (cadr vin))
                                     (cadr vin)))
-                       (times (make-vector nk 0.0))
+                       (times (begin
+                                ;; the keyframes read nk elements, three
+                                ;; a keyframe for a cubic spline, of
+                                ;; ncomp values for weights
+                                (unless (>= (caddr vin)
+                                            (* (if (eq? interp 'cubic) 3 1) nk
+                                               (if (eq? path 'weights) ncomp 1)))
+                                  ($jbad "animation output shorter than its input"
+                                         (list "animations" k "samplers" si "output")
+                                         (caddr vin)))
+                                (make-vector nk 0.0)))
                        (vals (make-vector nk #f))
                        (intan (and (eq? interp 'cubic)
                                    (make-vector nk #f)))
@@ -962,13 +1155,14 @@
                   (vector-set! cout c
                                ;; slot 4: the play cursor -- the last
                                ;; keyframe span this channel sampled
-                               (vector (json-ref chan "target" "node")
+                               (vector ($j-index (json-ref chan "target" "node") nnodes
+                                                 (cpath "target.node"))
                                        path times vals 0
                                        interp intan outtan)))
                 (ch (+ c 1))))
             (vector-set! out k
                          (vector (let ((nm (json-ref a "name")))
-                                   (if nm nm "anim"))
+                                   (if nm ($j-str nm (list "animations" k "name")) "anim"))
                                  cout dur
                                  ;; the nodes this clip touches
                                  (let tn ((c 0) (acc '()))
@@ -2531,7 +2725,8 @@
 
   ;; accessor type string ("VEC3"/"VEC4"/...)
   (define ($acc-type json i)
-    (json-ref (vector-ref (json-ref json "accessors") i) "type"))
+    ($j-str (json-ref ($j-obj ($j-top json "accessors" i) (list "accessors" i)) "type")
+            (list "accessors" i "type")))
 
   ;; like $acc-info, but with the tight stride derived from the
   ;; component type when the bufferView declares none
@@ -2552,8 +2747,14 @@
   ;; rides along (zeroed) whenever anything beyond position+normal
   ;; is present, so every layout past 24 bytes starts pos/nrm/uv --
   ;; TEXCOORD_1 without TEXCOORD_0 included.
+;; every attribute is read for POSITION's count of vertices, which glTF
+  ;; requires them all to have; a shorter one would be read past its end
+  (define ($same-count! inf count name)
+    (when (and inf (not (= (caddr inf) count)))
+      ($jbad "attribute count differs from POSITION's" (list "attributes" name)
+             (caddr inf))))
   (define ($build-prim json bin prim world skin nidx mw)
-    (let* ((attrs (json-ref prim "attributes"))
+    (let* ((attrs ($j-obj (json-ref prim "attributes") '("primitive" "attributes")))
            ;; every attribute's tight stride follows its component
            ;; type: quantized POSITION/NORMAL/TEXCOORD_0 pack to
            ;; 6/3/4 bytes, not to float sizes
@@ -2578,7 +2779,15 @@
                                4))))
            (col (let ((i (json-ref attrs "COLOR_0")))
                   (and i ($attr-info json bin i col-n))))
-           (count (caddr pos))
+           (count (let ((count (caddr pos)))
+                    ($same-count! nrm count "NORMAL")
+                    ($same-count! uv count "TEXCOORD_0")
+                    ($same-count! uv1 count "TEXCOORD_1")
+                    ($same-count! jn0 count "JOINTS_0")
+                    ($same-count! wt count "WEIGHTS_0")
+                    ($same-count! tan count "TANGENT")
+                    ($same-count! col count "COLOR_0")
+                    count))
            ;; a second UV set implies the first slot as well: the
            ;; layout contract is that anything past position+normal
            ;; starts pos/nrm/uv, so TEXCOORD_1 without TEXCOORD_0
@@ -2727,7 +2936,8 @@
                      ($material-emissive json (json-ref prim "material"))
                      (and jn skin)
                      ;; morph targets: POSITION deltas, CPU-blended
-                     (let ((tg (json-ref prim "targets")))
+                     (let ((tg (let ((tg (json-ref prim "targets")))
+                                 (and tg ($j-arr tg '("primitive" "targets"))))))
                        (and tg (> (vector-length tg) 0)
                             (let* ((nt (vector-length tg))
                                    (b (make-vector (* count 3) 0.0))
@@ -2764,8 +2974,10 @@
                                      (lambda (ai)
                                        (and
                                         ai
-                                        (let* ((acc ($attr-info
-                                                     json bin ai 3))
+                                        (let* ((acc (let ((acc ($attr-info
+                                                                json bin ai 3)))
+                                                      ($same-count! acc count "targets")
+                                                      acc))
                                               (act (cadddr acc))
                                                (an (list-ref acc 4))
                                                (d (make-vector
@@ -2790,6 +3002,7 @@
                                     ;; only the tangents, and the
                                     ;; blend then has to leave the
                                     ;; base positions where they are
+                                    ($j-obj (vector-ref tg k) (list "primitive" "targets" k))
                                     (vector-set!
                                      ds k
                                      (or (read-delta
@@ -2812,7 +3025,8 @@
                                   (when (and (< k nt)
                                              (< k (vector-length mw)))
                                     (vector-set!
-                                     w k ($gltf-fl (vector-ref mw k)))
+                                     w k ($gltf-fl ($j-real (vector-ref mw k)
+                                                            (list "weights" k))))
                                     (iw (+ k 1)))))
                               ;; slot 5: the bind weights, so a clip
                               ;; that does not drive them can return
@@ -2865,7 +3079,7 @@
       (unless (= declared len)
         (error 'gltf "GLB declared length is not the number of bytes present"
                declared len)))
-    (let chunk ((at (+ base 12)) (json-str #f) (bin #f))
+    (let chunk ((at (+ base 12)) (json-str #f) (bin #f) (binlen 0))
       (if (< at (+ base len))
           (let ()
             (when (> (+ at 8) (+ base len))
@@ -2878,49 +3092,83 @@
                        (- at base) clen len))
               (cond
                ((= ctype #x4E4F534A)           ; "JSON"
-                (chunk (+ at 8 clen) ($glb-str (+ at 8) clen) bin))
+                (chunk (+ at 8 clen) ($glb-str (+ at 8) clen) bin binlen))
                ((= ctype #x004E4942)           ; "BIN\0"
-                (chunk (+ at 8 clen) json-str (+ at 8)))
-               (else (chunk (+ at 8 clen) json-str bin)))))
-          (let ((json (string->json json-str))
-                (prims '()))
+                (chunk (+ at 8 clen) json-str (+ at 8) clen))
+               (else (chunk (+ at 8 clen) json-str bin binlen)))))
+          (let* ((json
+                 (begin
+                   ;; a GLB whose chunks hold no JSON has nothing to
+                   ;; describe it (ledger R98)
+                   (unless json-str (error 'gltf "GLB has no JSON chunk"))
+                   ;; string->json raises a vector, #(json-error message
+                   ;; position), for a malformed document; the loader
+                   ;; refuses in its own name (ledger R103)
+                   ($j-obj (guard (e ((and (vector? e) (= (vector-length e) 3)
+                                           (eq? (vector-ref e 0) 'json-error))
+                                      (error 'gltf "malformed JSON chunk"
+                                             (vector-ref e 1) (vector-ref e 2))))
+                             (string->json json-str))
+                           '("the JSON chunk"))))
+                (prims '())
+                (nnodes ($j-count json "nodes"))
+                (nskins ($j-count json "skins")))
+            ;; on-path marks: a node met again below itself is a cycle,
+            ;; which the walk would follow until the stack ran out
+            (define on-path (make-vector nnodes #f))
             (define (walk-node idx parent)
-              (let* ((node (vector-ref (json-ref json "nodes") idx))
-                     (world (m4-mul parent ($node-matrix node)))
+              (let* ((node ($j-obj ($j-top json "nodes" idx) (list "nodes" idx)))
+                     (world (m4-mul parent ($node-matrix node idx)))
                      (mi (json-ref node "mesh"))
-                     (skin (json-ref node "skin")))
+                     (skin ($j-index-or (json-ref node "skin") #f nskins
+                                        (list "nodes" idx "skin"))))
+                (when (vector-ref on-path idx)
+                  (error 'gltf "node graph has a cycle" ($jpath (list "nodes" idx))))
+                (vector-set! on-path idx #t)
                 (when mi
-                  (let* ((mesh (vector-ref (json-ref json "meshes") mi))
-                         (ps (json-ref mesh "primitives"))
+                  (let* ((mesh ($j-obj ($j-top json "meshes" mi) (list "meshes" mi)))
+                         (ps ($j-arr (json-ref mesh "primitives")
+                                     (list "meshes" mi "primitives")))
                          ;; node.weights overrides mesh.weights, so
                          ;; two nodes can instance one mesh at
                          ;; different morph poses
                          (mw (let ((nw (json-ref node "weights")))
-                               (if nw nw (json-ref mesh "weights")))))
+                               (if nw
+                                   ($j-arr nw (list "nodes" idx "weights"))
+                                   (let ((w (json-ref mesh "weights")))
+                                     (and w ($j-arr w (list "meshes" mi "weights"))))))))
                     (let prim ((k 0))
                       (when (< k (vector-length ps))
                         (set! prims
                               (cons ($build-prim json bin
-                                                 (vector-ref ps k) world
-                                                 skin idx mw)
+                                                 ($j-obj (vector-ref ps k)
+                                                         (list "meshes" mi "primitives" k))
+                                                 world skin idx mw)
                                     prims))
                         (prim (+ k 1))))))
                 (let ((kids (json-ref node "children")))
                   (when kids
-                    (let kid ((k 0))
-                      (when (< k (vector-length kids))
-                        (walk-node (vector-ref kids k) world)
-                        (kid (+ k 1))))))))
+                    (let ((kids ($j-arr kids (list "nodes" idx "children"))))
+                      (let kid ((k 0))
+                        (when (< k (vector-length kids))
+                          (walk-node ($j-nat (vector-ref kids k)
+                                             (list "nodes" idx "children" k))
+                                     world)
+                          (kid (+ k 1)))))))
+                (vector-set! on-path idx #f)))
+            ;; the BIN chunk's extent, for the accessors' bounds
+            (vector-set! $bin-span 0 (or bin 0))
+            (vector-set! $bin-span 1 binlen)
             ;; decode any EXT_meshopt_compression bufferViews first,
             ;; so every accessor read below finds decoded data
             ($gltf-meshopt! json bin)
-            (let* ((roots (json-ref
-                           (vector-ref (json-ref json "scenes")
-                                       ($or0 (json-ref json "scene")))
-                           "nodes")))
+            (let* ((si ($j-nat-or (json-ref json "scene") 0 '("scene")))
+                   (scene ($j-obj ($j-top json "scenes" si) (list "scenes" si)))
+                   (roots ($j-arr (json-ref scene "nodes") (list "scenes" si "nodes"))))
               (let root ((k 0))
                 (when (< k (vector-length roots))
-                  (walk-node (vector-ref roots k) (m4-identity))
+                  (walk-node ($j-nat (vector-ref roots k) (list "scenes" si "nodes" k))
+                             (m4-identity))
                   (root (+ k 1)))))
             (let* ((nodes ($gltf-node-table json))
                    (skins ($gltf-skin-table json bin)))
