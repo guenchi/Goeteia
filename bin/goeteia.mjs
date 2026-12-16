@@ -27,7 +27,7 @@
 import fs from 'fs';
 import path from 'path';
 import { compileToBytes, compileFile } from '../rt/compile.mjs';
-import { runModule } from '../rt/run.mjs';
+import { runModule, exitProcess, printAnswer } from '../rt/run.mjs';
 import { startDevServer } from '../rt/dev.mjs';
 
 function usage(code = 0) {
@@ -49,13 +49,6 @@ Usage:
 spec verify takes is documented in docs/verify.md.
 `);
     process.exit(code);
-}
-
-function printResult({ text, result }) {
-    if (text) process.stdout.write(text);
-    if (text && !text.endsWith('\n') && result) process.stdout.write('\n');
-    if (result) console.log(result);
-    if (text && !result && !text.endsWith('\n')) process.stdout.write('\n');
 }
 
 async function main() {
@@ -120,7 +113,8 @@ async function main() {
             const file = argv[1];
             if (!file) usage(1);
             const input = argv[2] ? fs.readFileSync(argv[2]) : [];
-            printResult(await runModule(fs.readFileSync(file), input));
+            printAnswer(await runModule(fs.readFileSync(file), input, [],
+                                        { program: file, onExit: exitProcess }));
             return;
         }
 
@@ -129,7 +123,8 @@ async function main() {
             if (!fs.existsSync(cmd)) throw new Error(`no such file: ${cmd}`);
             const bytes = await compileToBytes(cmd);
             const input = argv[1] ? fs.readFileSync(argv[1]) : [];
-            printResult(await runModule(bytes, input));
+            printAnswer(await runModule(bytes, input, [],
+                                        { program: cmd, onExit: exitProcess }));
             return;
         }
 

@@ -565,6 +565,7 @@ fi
 run_mjs test/dev-nocache.mjs
 run_mjs test/web-fs-nofs.mjs
 run_mjs test/args.mjs
+run_mjs test/exit-and-command-line.mjs
 run_mjs test/determinism.mjs
 run_mjs test/raster-diff.mjs
 run_mjs test/verify.mjs

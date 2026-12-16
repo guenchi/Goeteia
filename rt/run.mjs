@@ -39,11 +39,26 @@ import { programFailure } from './failure.mjs';
 // never show.  So the bridge is built before anything is published
 // and the list goes in through js.global().  Still no new wasm
 // import, and a module that never imports (web args) is unaffected.
-export async function runModule(bytes, input = [], args = []) {
+//
+// `program` is published at __goeteia_program, the first element of
+// (command-line).  `onExit`, when given, is published at
+// __goeteia_exit_hook: (exit) calls it, after the after thunks ran,
+// with the code and the bytes the program wrote that no answer of this
+// function has handed over yet.  Without it an exit ends main quietly,
+// and the answer carries the code as `exit`.
+export async function runModule(bytes, input = [], args = [],
+                                { program, onExit } = {}) {
     let exportsRef = null;
     const js = makeJsBridge(() => exportsRef);
-    js.global().__goeteia_argv = args.map(String);
+    const g = js.global();
+    g.__goeteia_argv = args.map(String);
+    if (program !== undefined) g.__goeteia_program = String(program);
     const out = [];
+    // how much of `out` an answer has handed over
+    let taken = 0;
+    if (onExit)
+        g.__goeteia_exit_hook = code =>
+            onExit(code, Buffer.from(out.slice(taken)));
     let pos = 0;
 
     // file ports: path pushed byte by byte, then opened
@@ -93,13 +108,56 @@ export async function runModule(bytes, input = [], args = []) {
     try {
         raw = await callMain(ex);
     } catch (e) {
+        if (g.__goeteia_exit !== undefined) {
+            taken = out.length;
+            return answer(out, '', g.__goeteia_exit);
+        }
         throw programFailure(e, Buffer.from(out).toString('utf8'));
     }
     const result = decode(raw, ex);
     // drain microtasks so promise callbacks into wasm (fetch .then
     // chains from (web rpc)) run before we report the output
     await new Promise(r => setImmediate(r));
-    return { text: Buffer.from(out).toString('utf8'), result };
+    taken = out.length;
+    return answer(out, result, g.__goeteia_exit);
+}
+
+// what runModule and runJsModule answer: the text written so far, the
+// decoded result, and `exit` only when the program exited
+export function answer(out, result, exit) {
+    const a = { text: Buffer.from(out).toString('utf8'), result };
+    if (exit !== undefined) a.exit = exit;
+    return a;
+}
+
+// The CLI's exit hook: what the program wrote and the runner has not
+// printed, then the process ends with the code.  The bytes go out
+// synchronously when nothing is queued on stdout, so process.exit
+// cannot drop them; behind queued output they wait their turn, and
+// the process ends once they are out.
+export function exitProcess(code, rest) {
+    if (process.stdout.writableLength === 0) {
+        let off = 0;
+        while (off < rest.length) {
+            try {
+                off += fs.writeSync(1, rest, off);
+            } catch (e) {
+                if (e.code !== 'EAGAIN') throw e;
+            }
+        }
+        process.exit(code);
+    }
+    process.stdout.write(rest, () => process.exit(code));
+}
+
+// What the CLI prints of an answer.  After an exit nothing: the hook
+// wrote the program's output and ends the process.
+export function printAnswer({ text, result, exit }) {
+    if (exit !== undefined) return;
+    if (text) process.stdout.write(text);
+    if (text && !text.endsWith('\n') && result) process.stdout.write('\n');
+    if (result) console.log(result);
+    if (text && !result && !text.endsWith('\n')) process.stdout.write('\n');
 }
 
 export function decode(v, ex) {
@@ -129,13 +187,9 @@ if (process.argv[1] &&
         process.exit(1);
     }
     const input = mine[3] ? fs.readFileSync(mine[3]) : [];
-    runModule(fs.readFileSync(file), input, theirs)
-        .then(({ text, result }) => {
-            if (text) process.stdout.write(text);
-            if (text && !text.endsWith('\n') && result) process.stdout.write('\n');
-            if (result) console.log(result);
-            if (text && !result && !text.endsWith('\n')) process.stdout.write('\n');
-        })
+    runModule(fs.readFileSync(file), input, theirs,
+              { program: file, onExit: exitProcess })
+        .then(printAnswer)
         .catch(e => {
             if (e.output) process.stdout.write(e.output);
             console.error(e.message);

@@ -239,7 +239,17 @@
   ;; (JSPI). Only legal on the main stack -- not inside a $jscb
   ;; callback re-entered from JS. Without engine support (host fell
   ;; back to the identity import) the promise comes back unawaited.
-  (define (js-await p) (%js-await p))
+  ;;
+  ;; A main suspended here does not resume after an exit: a callback
+  ;; runs in the dynamic state main left, so an exit there has already
+  ;; run main's after thunks.  Once the exit's code is published,
+  ;; js-await throws as the exit throws, to a token no call/cc holds,
+  ;; and main ends quietly at its entry point.
+  (define (js-await p)
+    (let ((v (%js-await p)))
+      (if (js-eq? (js-get (js-global) "__goeteia_exit") (js-undefined))
+          v
+          (%throw-k (cons 'exit '()) 0))))
 
   ;; JS true/false are immutable primitives with no handle lifecycle,
   ;; so we materialize them once here at library init -- when the

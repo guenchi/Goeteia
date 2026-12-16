@@ -93,12 +93,18 @@ return Reflect.get(t,k,t);},
 set(t,k,v){if(typeof k==='string'&&k.startsWith('__goeteia_'))
 {LG.set(k,v);return true;}
 return Reflect.set(t,k,v,t);}});
-const JGET=o=>o[TDX()];
-const JSET=(o,v)=>{o[TDX()]=v;};
-const JCALL=(f,t)=>{const g=AS;AS=[];
-return f.apply(t===GPROX?globalThis:t,g);};
-const JNEW=c=>{const g=AS;AS=[];return new c(...g);};
-const JSL=s=>{STG=TE.encode(String(s));return STG.length;};
+let JD=0,JXT;
+const JST=r=>{if(JXT!==void 0)throw JXT;return r;};
+const JGET=o=>{const k=TDX();let r;JD++;try{r=o[k];}finally{JD--;}
+return JST(r);};
+const JSET=(o,v)=>{const k=TDX();JD++;try{o[k]=v;}finally{JD--;}JST();};
+const JCALL=(f,t)=>{const g=AS;AS=[];let r;JD++;
+try{r=f.apply(t===GPROX?globalThis:t,g);}finally{JD--;}return JST(r);};
+const JNEW=c=>{const g=AS;AS=[];let r;JD++;
+try{r=new c(...g);}finally{JD--;}return JST(r);};
+const JSL=s=>{JD++;try{STG=TE.encode(String(s));}finally{JD--;}
+return JST(STG.length);};
+const JTN=v=>{let r;JD++;try{r=Number(v);}finally{JD--;}return JST(r);};
 let V5,V6,V7,V8,V9,Vb,Vc,Vd,Vf,Vg,Vh,Vj,Vk,Vm,Vn,Vp,Vq,Vr,Vs,Vt,Vv,Vw,Vz,V10,V11,V12,V13,V14,V15,V16,V17,V18,V19,V1b,V1c,V1d,V1f,V1g,V1h,V1j,V1k,V1m,V1n,V1p,V1q,V1r,V1s,V1t,V1v,V1w,V1z,V20,V21;
 const F10=VF((...v1)=>{const v2=L2(v1);if(v2===NIL){{let v3=(20);return F29(Vb,v3);}}else{return F29((PV(v2).a),(20));}});
 const F11=VF((v4,...v5)=>{const v6=L2(v5);if(v6===NIL){return F12(v4);}else{return F2b((PV(v6).a),(()=>{return F12(v4);}));}});
@@ -503,7 +509,7 @@ const Qk=L2([(68),(70),(78),(80),(82),(88),(118),(182),(184),(186),(192),(246),(
 const Qm=L2([(86),(90),(92),(128)]);
 const Q12=L2([C64,C65,C66]);
 const Q13=L2([C67,L2([C67,L2([C4z,L2([C68,C69])]),LD([C4s],(0))]),L2([C6b,L2([C4z,L2([C6c,LD([C4q],(0))])]),C1j]),L2([C6b,L2([C4z,L2([C6c,LD([C4q],(2))])]),C6d]),L2([C6b,L2([C4z,L2([C6c,LD([C4q],(4))])]),C1h])]);
-const WCH=(f,xs)=>TR(F71(f,L2(xs),(f.length<<1),(f.v===1?2:0)));const JLTN_C0=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<b:((TR(F5m(a,b,C0)))!==FALSE);const JZ_C1=a=>typeof a==='number'?a===0:((TR(F5p(a,(0),C1)))!==FALSE);const JADD=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const s=a+b;if(((s<<1)>>1)===s)return s;}return TR(F5f(a,b));};const FLC_Cb=x=>{if(!(x instanceof Fl))TR(F72(Cb,x));return x.v;};const FLC_Cd=x=>{if(!(x instanceof Fl))TR(F72(Cd,x));return x.v;};const JSUB=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const s=a-b;if(((s<<1)>>1)===s)return s;}return TR(F5g(a,b));};const JLEN_Cj=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<=b:((TR(F5n(a,b,Cj)))!==FALSE);const JMUL=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const p=(a>>1)*b;if(((p<<1)>>1)===p)return p;}return TR(F5h(a,b));};const JQUO=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const d=b>>1;if(d!==0&&d!==-1)return W(Math.trunc((a>>1)/d));}return TR(F5j(a,b));};const JREM=(a,b)=>{if(typeof a==='number'&&typeof b==='number'&&b!==0)return ((a%b)<<1)>>1;return TR(F5k(a,b));};const JEQN_Ck=(a,b)=>(typeof a==='number'&&typeof b==='number')?a===b:((TR(F5p(a,b,Ck)))!==FALSE);const JLEN_Cm=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<=b:((TR(F5n(a,b,Cm)))!==FALSE);const JLTN_Cn=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<b:((TR(F5m(a,b,Cn)))!==FALSE);const BNRM=b=>(b>=-536870912n&&b<=536870911n)?(Number(b)<<1):b;const JLTN_C38=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<b:((TR(F5m(a,b,C38)))!==FALSE);const JFN=clo=>(...args)=>{const fr={args,ret:void 0};CBS.push(fr);try{F7t(clo);}finally{CBS.pop();}return fr.ret;};const RSYMS=()=>(L2([C0,C1,C4,Cb,Cd,Cj,Ck,Cm,Cn,Cp,Cr,Cs,Ct,Cv,Cw,Cz,C10,C16,C17,C18,C1c,C1q,C1s,C1v,C1w,C1z,C22,C25,C26,C27,C29,C2c,C2f,C2k,C2n,C2p,C2r,C2s,C2t,C2v,C2w,C2z,C30,C31,C32,C36,C37,C38,C39,C3b,C3d,C3g,C3h,C3j,C3k,C3m,C3n,C3p,C3q,C3r,C3s,C3t,C3v,C3w,C46,C4q,C4s,C4z,C51,C53,C54,C55,C57,C58,C59,C5b,C5c,C5d,C5f,C5g,C5h,C5j,C5k,C5m,C5n,C5p,C5q,C5r,C5s,C5t,C5v,C5w,C5z,C64,C65,C66,C67,C68,C6b,C6c]));
+const WCH=(f,xs)=>TR(F71(f,L2(xs),(f.length<<1),(f.v===1?2:0)));const JLTN_C0=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<b:((TR(F5m(a,b,C0)))!==FALSE);const JZ_C1=a=>typeof a==='number'?a===0:((TR(F5p(a,(0),C1)))!==FALSE);const JADD=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const s=a+b;if(((s<<1)>>1)===s)return s;}return TR(F5f(a,b));};const FLC_Cb=x=>{if(!(x instanceof Fl))TR(F72(Cb,x));return x.v;};const FLC_Cd=x=>{if(!(x instanceof Fl))TR(F72(Cd,x));return x.v;};const JSUB=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const s=a-b;if(((s<<1)>>1)===s)return s;}return TR(F5g(a,b));};const JLEN_Cj=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<=b:((TR(F5n(a,b,Cj)))!==FALSE);const JMUL=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const p=(a>>1)*b;if(((p<<1)>>1)===p)return p;}return TR(F5h(a,b));};const JQUO=(a,b)=>{if(typeof a==='number'&&typeof b==='number'){const d=b>>1;if(d!==0&&d!==-1)return W(Math.trunc((a>>1)/d));}return TR(F5j(a,b));};const JREM=(a,b)=>{if(typeof a==='number'&&typeof b==='number'&&b!==0)return ((a%b)<<1)>>1;return TR(F5k(a,b));};const JEQN_Ck=(a,b)=>(typeof a==='number'&&typeof b==='number')?a===b:((TR(F5p(a,b,Ck)))!==FALSE);const JLEN_Cm=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<=b:((TR(F5n(a,b,Cm)))!==FALSE);const JLTN_Cn=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<b:((TR(F5m(a,b,Cn)))!==FALSE);const BNRM=b=>(b>=-536870912n&&b<=536870911n)?(Number(b)<<1):b;const JLTN_C38=(a,b)=>(typeof a==='number'&&typeof b==='number')?a<b:((TR(F5m(a,b,C38)))!==FALSE);const JFN=clo=>(...args)=>{const fr={args,ret:void 0};if(LG.get('__goeteia_exit')!==void 0)return void 0;CBS.push(fr);try{F7t(clo);}catch(e){if(LG.get('__goeteia_exit')!==void 0){if(JD===0)return void 0;JXT=e;}throw e;}finally{CBS.pop();}return fr.ret;};const RSYMS=()=>(L2([C0,C1,C4,Cb,Cd,Cj,Ck,Cm,Cn,Cp,Cr,Cs,Ct,Cv,Cw,Cz,C10,C16,C17,C18,C1c,C1q,C1s,C1v,C1w,C1z,C22,C25,C26,C27,C29,C2c,C2f,C2k,C2n,C2p,C2r,C2s,C2t,C2v,C2w,C2z,C30,C31,C32,C36,C37,C38,C39,C3b,C3d,C3g,C3h,C3j,C3k,C3m,C3n,C3p,C3q,C3r,C3s,C3t,C3v,C3w,C46,C4q,C4s,C4z,C51,C53,C54,C55,C57,C58,C59,C5b,C5c,C5d,C5f,C5g,C5h,C5j,C5k,C5m,C5n,C5p,C5q,C5r,C5s,C5t,C5v,C5w,C5z,C64,C65,C66,C67,C68,C6b,C6c]));
 export const rt={"false":FALSE,"true":TRUE,"null":NIL,"void":VOID,mem:(typeof MEMOBJ!=='undefined'?MEMOBJ:void 0),global:(typeof GPROX!=='undefined'?GPROX:void 0)};
 export const xports={[U("$jscb")]:F7t};
 export function main(io){if(io)IO=io;return TR((()=>{((V5=(34)),VOID);((V6=(JADD(V5,(4)))),VOID);((V7=(new Rec([FALSE,C53,FALSE,(6),FALSE]))),VOID);((V8=(new Rec([V7,C54,FALSE,(6),FALSE]))),VOID);((V9=(TR(((v1vq,v1vr,v1vs,v1vt,v1vv)=>{return (new Rec([V8,v1vq,v1vr,v1vs,v1vt,v1vv]));})(Cv,(0),(0),(2),(0))))),VOID);((Vb=V9),VOID);((Vc=(2)),VOID);((Vd=(0)),VOID);((Vf=C12),VOID);((Vg=(0)),VOID);((Vh=(F1m(C55))),VOID);((Vj=(20000)),VOID);((Vk=C56),VOID);((Vm=NIL),VOID);((Vn=NIL),VOID);((Vp=({t:"pair",a:C57,d:NIL})),VOID);((Vq=({t:"pair",a:C58,d:NIL})),VOID);((Vr=(new Rec([V7,C59,FALSE,(0),FALSE]))),VOID);((Vs=Vr),VOID);((Vt=(new Rec([V7,C5b,FALSE,(6),FALSE]))),VOID);((Vv=(new Rec([V7,C5c,Vr,(0),FALSE]))),VOID);((Vw=Vv),VOID);((Vz=(new Rec([V7,C5d,Vv,(0),FALSE]))),VOID);((V10=(new Rec([V7,C5f,Vv,(0),FALSE]))),VOID);((V11=(new Rec([V7,C5g,V10,(0),FALSE]))),VOID);((V12=V11),VOID);((V13=(new Rec([V7,C5h,Vr,(0),FALSE]))),VOID);((V14=V13),VOID);((V15=(new Rec([V7,C5j,Vr,(0),FALSE]))),VOID);((V16=V15),VOID);((V17=(new Rec([V7,C5k,Vr,(0),FALSE]))),VOID);((V18=V17),VOID);((V19=(new Rec([V7,C5m,V10,(0),FALSE]))),VOID);((V1b=(new Rec([V7,C5n,V10,(0),FALSE]))),VOID);((V1c=(new Rec([V7,C5p,V10,(0),FALSE]))),VOID);((V1d=(new Rec([V7,C5q,Vz,(0),FALSE]))),VOID);((V1f=(new Rec([V7,C5r,V1d,(0),FALSE]))),VOID);((V1g=(new Rec([V7,C5s,V1d,(0),FALSE]))),VOID);((V1h=FALSE),VOID);((V1j=(new Rec([V7,C5t,FALSE,(0),FALSE]))),VOID);((V1k=(new Rec([V7,C5v,FALSE,(0),FALSE]))),VOID);((V1m=FALSE),VOID);((V1n=(0)),VOID);((V1p=NIL),VOID);((V1q=(F1m(C5w))),VOID);((V1r=FALSE),VOID);((V1s=((FALSE!==FALSE)?FALSE:VOID)),VOID);((V1t=F7s),VOID);((V1v=(F1m(C5z))),VOID);((V1w=(F83((F80((new JSRef(GPROX)),C60)),(new JSRef(GPROX)),(2)))),VOID);((V1z=(F83((F80((new JSRef(GPROX)),C60)),(new JSRef(GPROX)),(0)))),VOID);((V20=Q12),VOID);((V21=(TR((v1vw=>{return F73(v1vw,NIL);})(0)))),VOID);(F8f((TR((v1vz=>{return F84((F85()),C62,v1vz);})(C61))),(TR(F8d(Q13,(F1m((F8g(-2)),(VF((...v1w0)=>{const v1w1=L2(v1w0);return F7c(V21,(0));})),(F8g(2)))),(F1m(()=>{return F7b(V21);})))))));return F87(C63);})());}
@@ -530,6 +536,19 @@ function makeJsBridge(getExports) {
     let argStack = [];
     let staged = [];
     const cbStack = [];
+    // The calls from Scheme into JavaScript still open: every import
+    // that can run JavaScript the program did not write (a function, a
+    // constructor, a getter, a setter or a Proxy trap, valueOf and
+    // toString) counts itself here while it runs.  A callback entered
+    // while one is open has Scheme frames below it, so an exit reaching
+    // `fn` there goes on to them (see `fn`).  Open calls, not entries:
+    // a main suspended at js-await has none open.
+    let depth = 0;
+    // The exit `fn` let through to the Scheme frames below it.  If
+    // JavaScript between them catches it, the import under that
+    // JavaScript returns normally, and then throws it again: after an
+    // exit nothing of the program runs.
+    let exitThrow;
     const utf8Decoder = new TextDecoder();
     const utf8Encoder = new TextEncoder();
     const localGlobals = new Map();
@@ -571,28 +590,105 @@ function makeJsBridge(getExports) {
         argStack = [];
         return a;
     };
+    // the program has exited: its code is published
+    const exited = () => localGlobals.get('__goeteia_exit') !== undefined;
+    // what a counted import answers once its call has closed
+    const settle = v => {
+        if (exitThrow !== undefined) throw exitThrow;
+        return v;
+    };
     return {
         arg_byte: b => nameBuf.push(b),
         global: () => instanceGlobal,
-        get: obj => obj[takeName()],
-        set: (obj, v) => { obj[takeName()] = v; },
+        get: obj => {
+            const key = takeName();
+            let v;
+            depth++;
+            try {
+                v = obj[key];
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
+        set: (obj, v) => {
+            const key = takeName();
+            depth++;
+            try {
+                obj[key] = v;
+            } finally {
+                depth--;
+            }
+            settle();
+        },
         push: v => argStack.push(v),
-        call: (f, thisv) => f.apply(
-            thisv === instanceGlobal ? globalThis : thisv, takeArgs()),
-        new: ctor => new ctor(...takeArgs()),
+        call: (f, thisv) => {
+            const args = takeArgs();
+            let v;
+            depth++;
+            try {
+                v = f.apply(
+                    thisv === instanceGlobal ? globalThis : thisv, args);
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
+        new: ctor => {
+            const args = takeArgs();
+            let v;
+            depth++;
+            try {
+                v = new ctor(...args);
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
         string: () => takeName(),
-        str_len: s => { staged = [...utf8Encoder.encode(String(s))]; return staged.length; },
+        str_len: s => {
+            depth++;
+            try {
+                staged = [...utf8Encoder.encode(String(s))];
+            } finally {
+                depth--;
+            }
+            return settle(staged.length);
+        },
         str_byte: i => staged[i],
         number: x => x,
-        to_number: v => Number(v),
+        to_number: v => {
+            let n;
+            depth++;
+            try {
+                n = Number(v);
+            } finally {
+                depth--;
+            }
+            return settle(n);
+        },
         eq: (a, b) => (a === b ? 1 : 0),
         bool: v => (v ? 1 : 0),
         undefined: () => undefined,
         fn: closure => (...args) => {
+            // after an exit the program runs no more: the listeners it
+            // registered stay registered and answer undefined
+            if (exited()) return undefined;
             const frame = { args, ret: undefined };
             cbStack.push(frame);
             try {
                 getExports()['$jscb'](closure);
+            } catch (e) {
+                // entered with no call from Scheme open below, what
+                // reaches here once the code is published is the
+                // program's exit, which ends this callback quietly.
+                // Inside a call from Scheme it goes on to the Scheme
+                // frames below, and is kept for `settle`.
+                if (exited()) {
+                    if (depth === 0) return undefined;
+                    exitThrow = e;
+                }
+                throw e;
             } finally {
                 cbStack.pop();
             }
@@ -648,7 +744,15 @@ const jsBridgeStubs = {
 // Instantiate an already-compiled module against the DOM bridge and run
 // its main.  Pages that compile Goeteia in the browser hold the bytes
 // rather than a URL, so this is the half of loadGoeteia they need.
-async function runGoeteiaBytes(bytes) {
+//
+// `program`, when given, is published at __goeteia_program, the first
+// element of (command-line).  A browser has no process to end: an
+// (exit) runs the after thunks, publishes its code at __goeteia_exit,
+// calls `onExit` with the code when the page gave one, and ends main
+// (or the callback it ran in) quietly; after it no callback runs
+// Scheme, though the listeners the program registered stay registered
+// (docs/limits.md).  `onExit` is how a page learns the code.
+async function runGoeteiaBytes(bytes, { program, onExit } = {}) {
     let exportsRef = null;
     const io = {
         write_byte: b => loadGoeteia._out.push(b),
@@ -656,19 +760,28 @@ async function runGoeteiaBytes(bytes) {
         path_byte: () => {}, open_read: () => -1, open_write: () => -1,
         fread: () => -1, fwrite: () => {}, fclose: () => {},
     };
+    const bridge = () => {
+        const js = makeJsBridge(() => exportsRef);
+        publish(js.global(), program, onExit);
+        return js;
+    };
     let instance;
+    let js = bridge();
     try {
-        ({ instance } = await WebAssembly.instantiate(
-            bytes, { io, js: makeJsBridge(() => exportsRef) }));
+        ({ instance } = await WebAssembly.instantiate(bytes, { io, js }));
     } catch {
         // an engine that advertises WebAssembly.Suspending yet rejects
         // the import: retry with a pass-through await
-        const js = makeJsBridge(() => exportsRef);
+        js = bridge();
         js.await = p => p;
         ({ instance } = await WebAssembly.instantiate(bytes, { io, js }));
     }
     exportsRef = instance.exports;
-    await callMain(instance.exports);
+    try {
+        await callMain(instance.exports);
+    } catch (e) {
+        if (js.global().__goeteia_exit === undefined) throw e;
+    }
     return instance.exports;
 }
 
@@ -722,8 +835,17 @@ async function compileGoeteiaFrom(urls, compilerUrl = 'goeteia.wasm') {
     return compileGoeteia(texts.join('\n'), compilerUrl);
 }
 
-async function loadGoeteia(url) {
-    return runGoeteiaBytes(await (await fetch(url)).arrayBuffer());
+// `onExit` is as runGoeteiaBytes takes it; the program's name is the
+// URL (see nameOf)
+async function loadGoeteia(url, { onExit } = {}) {
+    return runGoeteiaBytes(await (await fetch(url)).arrayBuffer(),
+                           { program: nameOf(url), onExit });
+}
+
+// the program's name a URL gives: the URL as given, except that a
+// data: URL is the program's bytes and not its name, and gives none
+function nameOf(url) {
+    return /^data:/i.test(String(url)) ? undefined : url;
 }
 loadGoeteia._out = [];
 // A page-global handle: a define-js section (a JS-target Scheme
@@ -762,10 +884,34 @@ const browserIO = () => ({
 // Run a --js compiled module from inline text (a single-file page
 // carries it in an inert <script> tag).  The text is an ES module;
 // scoping it through Function needs only the export keywords gone.
-function runGoeteiaInline(text) {
+// `program` and `onExit` are as runGoeteiaBytes takes them.
+function runGoeteiaInline(text, { program, onExit } = {}) {
     const body = String(text).replace(/^export /gm, '');
-    const main = new Function(body + '\nreturn main;')();
-    return main(browserIO());
+    const [main, rt] = new Function(
+        body + "\nreturn [main, typeof rt === 'undefined' ? undefined : rt];")();
+    return runJsMain(main, rt, program, onExit);
+}
+
+// what a loader publishes on an instance's global for exit and
+// command-line
+function publish(g, program, onExit) {
+    if (program !== undefined) g.__goeteia_program = String(program);
+    if (onExit) g.__goeteia_exit_hook = onExit;
+}
+
+// Run a --js module's main: `program` and `onExit` are published
+// through the module's own proxy, and an exit ends main quietly, as
+// runGoeteiaBytes ends one.  A module without the proxy reaches
+// neither exit nor command-line.
+function runJsMain(main, rt, program, onExit) {
+    const g = rt && rt.global;
+    if (g) publish(g, program, onExit);
+    try {
+        return main(browserIO());
+    } catch (e) {
+        if (g && g.__goeteia_exit !== undefined) return undefined;
+        throw e;
+    }
 }
 
 // The two-artifact entry: the wasm module when the engine has WasmGC,
@@ -777,9 +923,11 @@ function runGoeteiaInline(text) {
 // the fallback, for testing it on a GC engine.
 // how many times each fallback URL has been launched in this page
 const launches = new Map();
-async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
+// `onExit` is as runGoeteiaBytes takes it.
+async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]',
+                                      { onExit } = {}) {
     const forced = new URLSearchParams(location.search).get('goeteia') === 'js';
-    if (!forced && hasWasmGC()) return loadGoeteia(url);
+    if (!forced && hasWasmGC()) return loadGoeteia(url, { onExit });
     if (/\.m?js([?#]|$)/.test(fallback)) {
         // The fallback is imported as a module, which needs no code made
         // from strings (a Content-Security-Policy without 'unsafe-eval'
@@ -807,7 +955,8 @@ async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
                 const response = await fetch(href);
                 if (!response.ok)
                     throw new Error(`${href} not found`);
-                return runGoeteiaInline(await response.text());
+                return runGoeteiaInline(await response.text(),
+                                        { program: nameOf(href), onExit });
             } catch (oldError) {
                 throw new Error(`Goeteia: importing ${spec} failed ` +
                                 `(${importError.message}); fetching it and ` +
@@ -815,11 +964,11 @@ async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
                                 `(${oldError.message})`);
             }
         }
-        return mod.main(browserIO());
+        return runJsMain(mod.main, mod.rt, nameOf(href), onExit);
     }
     const tag = document.querySelector(fallback);
     if (!tag) throw new Error('no Goeteia fallback on this page');
-    return runGoeteiaInline(tag.textContent);
+    return runGoeteiaInline(tag.textContent, { onExit });
 }
 
 function loadGoeteiaWorker(url, canvas) {

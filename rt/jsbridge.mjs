@@ -19,6 +19,19 @@ export function makeJsBridge(getExports) {
     let argStack = [];
     let staged = [];
     const cbStack = [];
+    // The calls from Scheme into JavaScript still open: every import
+    // that can run JavaScript the program did not write (a function, a
+    // constructor, a getter, a setter or a Proxy trap, valueOf and
+    // toString) counts itself here while it runs.  A callback entered
+    // while one is open has Scheme frames below it, so an exit reaching
+    // `fn` there goes on to them (see `fn`).  Open calls, not entries:
+    // a main suspended at js-await has none open.
+    let depth = 0;
+    // The exit `fn` let through to the Scheme frames below it.  If
+    // JavaScript between them catches it, the import under that
+    // JavaScript returns normally, and then throws it again: after an
+    // exit nothing of the program runs.
+    let exitThrow;
     const utf8Decoder = new TextDecoder();
     const utf8Encoder = new TextEncoder();
     const localGlobals = new Map();
@@ -60,28 +73,105 @@ export function makeJsBridge(getExports) {
         argStack = [];
         return a;
     };
+    // the program has exited: its code is published
+    const exited = () => localGlobals.get('__goeteia_exit') !== undefined;
+    // what a counted import answers once its call has closed
+    const settle = v => {
+        if (exitThrow !== undefined) throw exitThrow;
+        return v;
+    };
     return {
         arg_byte: b => nameBuf.push(b),
         global: () => instanceGlobal,
-        get: obj => obj[takeName()],
-        set: (obj, v) => { obj[takeName()] = v; },
+        get: obj => {
+            const key = takeName();
+            let v;
+            depth++;
+            try {
+                v = obj[key];
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
+        set: (obj, v) => {
+            const key = takeName();
+            depth++;
+            try {
+                obj[key] = v;
+            } finally {
+                depth--;
+            }
+            settle();
+        },
         push: v => argStack.push(v),
-        call: (f, thisv) => f.apply(
-            thisv === instanceGlobal ? globalThis : thisv, takeArgs()),
-        new: ctor => new ctor(...takeArgs()),
+        call: (f, thisv) => {
+            const args = takeArgs();
+            let v;
+            depth++;
+            try {
+                v = f.apply(
+                    thisv === instanceGlobal ? globalThis : thisv, args);
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
+        new: ctor => {
+            const args = takeArgs();
+            let v;
+            depth++;
+            try {
+                v = new ctor(...args);
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
         string: () => takeName(),
-        str_len: s => { staged = [...utf8Encoder.encode(String(s))]; return staged.length; },
+        str_len: s => {
+            depth++;
+            try {
+                staged = [...utf8Encoder.encode(String(s))];
+            } finally {
+                depth--;
+            }
+            return settle(staged.length);
+        },
         str_byte: i => staged[i],
         number: x => x,
-        to_number: v => Number(v),
+        to_number: v => {
+            let n;
+            depth++;
+            try {
+                n = Number(v);
+            } finally {
+                depth--;
+            }
+            return settle(n);
+        },
         eq: (a, b) => (a === b ? 1 : 0),
         bool: v => (v ? 1 : 0),
         undefined: () => undefined,
         fn: closure => (...args) => {
+            // after an exit the program runs no more: the listeners it
+            // registered stay registered and answer undefined
+            if (exited()) return undefined;
             const frame = { args, ret: undefined };
             cbStack.push(frame);
             try {
                 getExports()['$jscb'](closure);
+            } catch (e) {
+                // entered with no call from Scheme open below, what
+                // reaches here once the code is published is the
+                // program's exit, which ends this callback quietly.
+                // Inside a call from Scheme it goes on to the Scheme
+                // frames below, and is kept for `settle`.
+                if (exited()) {
+                    if (depth === 0) return undefined;
+                    exitThrow = e;
+                }
+                throw e;
             } finally {
                 cbStack.pop();
             }

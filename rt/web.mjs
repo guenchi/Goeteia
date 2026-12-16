@@ -20,7 +20,15 @@ import { makeJsBridge, callMain, jsBridgeStubs } from './jsbridge.mjs';
 // Instantiate an already-compiled module against the DOM bridge and run
 // its main.  Pages that compile Goeteia in the browser hold the bytes
 // rather than a URL, so this is the half of loadGoeteia they need.
-export async function runGoeteiaBytes(bytes) {
+//
+// `program`, when given, is published at __goeteia_program, the first
+// element of (command-line).  A browser has no process to end: an
+// (exit) runs the after thunks, publishes its code at __goeteia_exit,
+// calls `onExit` with the code when the page gave one, and ends main
+// (or the callback it ran in) quietly; after it no callback runs
+// Scheme, though the listeners the program registered stay registered
+// (docs/limits.md).  `onExit` is how a page learns the code.
+export async function runGoeteiaBytes(bytes, { program, onExit } = {}) {
     let exportsRef = null;
     const io = {
         write_byte: b => loadGoeteia._out.push(b),
@@ -28,19 +36,28 @@ export async function runGoeteiaBytes(bytes) {
         path_byte: () => {}, open_read: () => -1, open_write: () => -1,
         fread: () => -1, fwrite: () => {}, fclose: () => {},
     };
+    const bridge = () => {
+        const js = makeJsBridge(() => exportsRef);
+        publish(js.global(), program, onExit);
+        return js;
+    };
     let instance;
+    let js = bridge();
     try {
-        ({ instance } = await WebAssembly.instantiate(
-            bytes, { io, js: makeJsBridge(() => exportsRef) }));
+        ({ instance } = await WebAssembly.instantiate(bytes, { io, js }));
     } catch {
         // an engine that advertises WebAssembly.Suspending yet rejects
         // the import: retry with a pass-through await
-        const js = makeJsBridge(() => exportsRef);
+        js = bridge();
         js.await = p => p;
         ({ instance } = await WebAssembly.instantiate(bytes, { io, js }));
     }
     exportsRef = instance.exports;
-    await callMain(instance.exports);
+    try {
+        await callMain(instance.exports);
+    } catch (e) {
+        if (js.global().__goeteia_exit === undefined) throw e;
+    }
     return instance.exports;
 }
 
@@ -94,8 +111,17 @@ export async function compileGoeteiaFrom(urls, compilerUrl = 'goeteia.wasm') {
     return compileGoeteia(texts.join('\n'), compilerUrl);
 }
 
-export async function loadGoeteia(url) {
-    return runGoeteiaBytes(await (await fetch(url)).arrayBuffer());
+// `onExit` is as runGoeteiaBytes takes it; the program's name is the
+// URL (see nameOf)
+export async function loadGoeteia(url, { onExit } = {}) {
+    return runGoeteiaBytes(await (await fetch(url)).arrayBuffer(),
+                           { program: nameOf(url), onExit });
+}
+
+// the program's name a URL gives: the URL as given, except that a
+// data: URL is the program's bytes and not its name, and gives none
+function nameOf(url) {
+    return /^data:/i.test(String(url)) ? undefined : url;
 }
 loadGoeteia._out = [];
 // A page-global handle: a define-js section (a JS-target Scheme
@@ -134,10 +160,34 @@ const browserIO = () => ({
 // Run a --js compiled module from inline text (a single-file page
 // carries it in an inert <script> tag).  The text is an ES module;
 // scoping it through Function needs only the export keywords gone.
-export function runGoeteiaInline(text) {
+// `program` and `onExit` are as runGoeteiaBytes takes them.
+export function runGoeteiaInline(text, { program, onExit } = {}) {
     const body = String(text).replace(/^export /gm, '');
-    const main = new Function(body + '\nreturn main;')();
-    return main(browserIO());
+    const [main, rt] = new Function(
+        body + "\nreturn [main, typeof rt === 'undefined' ? undefined : rt];")();
+    return runJsMain(main, rt, program, onExit);
+}
+
+// what a loader publishes on an instance's global for exit and
+// command-line
+function publish(g, program, onExit) {
+    if (program !== undefined) g.__goeteia_program = String(program);
+    if (onExit) g.__goeteia_exit_hook = onExit;
+}
+
+// Run a --js module's main: `program` and `onExit` are published
+// through the module's own proxy, and an exit ends main quietly, as
+// runGoeteiaBytes ends one.  A module without the proxy reaches
+// neither exit nor command-line.
+function runJsMain(main, rt, program, onExit) {
+    const g = rt && rt.global;
+    if (g) publish(g, program, onExit);
+    try {
+        return main(browserIO());
+    } catch (e) {
+        if (g && g.__goeteia_exit !== undefined) return undefined;
+        throw e;
+    }
 }
 
 // The two-artifact entry: the wasm module when the engine has WasmGC,
@@ -149,9 +199,11 @@ export function runGoeteiaInline(text) {
 // the fallback, for testing it on a GC engine.
 // how many times each fallback URL has been launched in this page
 const launches = new Map();
-export async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
+// `onExit` is as runGoeteiaBytes takes it.
+export async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]',
+                                      { onExit } = {}) {
     const forced = new URLSearchParams(location.search).get('goeteia') === 'js';
-    if (!forced && hasWasmGC()) return loadGoeteia(url);
+    if (!forced && hasWasmGC()) return loadGoeteia(url, { onExit });
     if (/\.m?js([?#]|$)/.test(fallback)) {
         // The fallback is imported as a module, which needs no code made
         // from strings (a Content-Security-Policy without 'unsafe-eval'
@@ -179,7 +231,8 @@ export async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]
                 const response = await fetch(href);
                 if (!response.ok)
                     throw new Error(`${href} not found`);
-                return runGoeteiaInline(await response.text());
+                return runGoeteiaInline(await response.text(),
+                                        { program: nameOf(href), onExit });
             } catch (oldError) {
                 throw new Error(`Goeteia: importing ${spec} failed ` +
                                 `(${importError.message}); fetching it and ` +
@@ -187,11 +240,11 @@ export async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]
                                 `(${oldError.message})`);
             }
         }
-        return mod.main(browserIO());
+        return runJsMain(mod.main, mod.rt, nameOf(href), onExit);
     }
     const tag = document.querySelector(fallback);
     if (!tag) throw new Error('no Goeteia fallback on this page');
-    return runGoeteiaInline(tag.textContent);
+    return runGoeteiaInline(tag.textContent, { onExit });
 }
 
 export function loadGoeteiaWorker(url, canvas) {

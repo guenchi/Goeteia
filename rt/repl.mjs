@@ -26,7 +26,7 @@
 
 import readline from 'readline';
 import { compileSource } from './compile.mjs';
-import { runModule } from './run.mjs';
+import { runModule, exitProcess } from './run.mjs';
 
 // paren balance, aware of strings, comments and char literals
 // One place that knows what is not code.
@@ -184,7 +184,10 @@ export async function startRepl() {
                 .concat([printLast(input)])
                 .join('\n');
             const bytes = await compileSource(session);
-            const { text } = await runModule(bytes, []);
+            // (exit) ends the session with its code, after writing
+            // what the evaluation wrote, as a Chez REPL does
+            const { text } = await runModule(bytes, [], [],
+                                             { onExit: exitProcess });
             // runModule has already decoded the program's bytes as
             // utf-8, so `text` is a string of characters and not a
             // string of bytes.  Re-encoding it as latin1 was writing

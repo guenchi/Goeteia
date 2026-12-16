@@ -1763,3 +1763,53 @@ Two edges remain, both narrower than the bug above:
   because that fallback is the bug.  It throws only when there is an
   argument to publish, so argv-less runs of old artifacts are
   unaffected; recompile the module to pass arguments.
+
+## `exit` and `command-line` depend on the host
+
+`(exit)` and `(command-line)` talk to whatever runs the program, so
+what they do is the host's.
+
+**The program's name**, the first element of `(command-line)`:
+
+- `rt/run.mjs`, `rt/runjs.mjs`, `goeteia run` and `goeteia <file.ss>`:
+  the path as it was given.  The arguments are the words after `--`.
+- `loadGoeteia` and `loadGoeteiaAuto`: the URL they were given, except
+  a `data:` URL, which is the program's bytes and not its name;
+  `runGoeteiaBytes` and `runGoeteiaInline`: their `program` option.  A
+  browser passes no arguments.
+- Anywhere nothing was published (`runModule` called without
+  `program`, a `data:` URL, a packed page, the REPL): `"goeteia"`.
+
+**What an exit ends.**  Everywhere the after thunks run first,
+innermost first, and the code is the argument modulo 256 when it is an
+exact integer, 0 with no argument and 1 otherwise.  An after thunk
+that raises with no handler outside ends the program as an uncaught
+raise does, and the exit's code is not reported.
+
+- **Node** (`rt/run.mjs`, `rt/runjs.mjs`, `goeteia run`, `goeteia
+  <file.ss>`, the REPL): what the program wrote is written out and the
+  process ends with the code -- from main or from a callback after
+  main returned.
+- **`runModule` and `runJsModule` given no `onExit`**: main ends
+  quietly, and the answer carries the code as `exit`.
+- **A page**: there is no process to end.  The code is handed to the
+  `onExit` option of the loader, when the page gave one, and main (or
+  the callback the exit ran in) ends quietly.  From then on a callback
+  runs no Scheme and answers `undefined`, but the listeners the
+  program registered stay registered: the page itself cannot be
+  stopped.  A main suspended at `js-await` does not resume.
+- **A worker** (`loadGoeteiaWorker`): an exit ends as it does on a
+  page, since the worker runs the program through `loadGoeteia`, but
+  its code is not reported: `loadGoeteiaWorker` takes no `onExit`.
+- **`goeteia verify`**: an exit fails the smoke stage, as "the program
+  exited with code N", since that stage checks a program that keeps
+  running.
+
+**Edge**: the exit unwinds through any JavaScript between it and the
+host as a thrown exception.  JavaScript that catches everything around
+a call into Scheme (a `try` with a bare `catch`) stops it there, and
+the JavaScript after that `catch` runs on until it returns to Scheme,
+where the exit is thrown again and the program still ends.  The common
+case is a Promise executor: the promise is rejected with the exit, and
+the engine reports that rejection as unhandled -- the report is the
+engine's and is not suppressed.

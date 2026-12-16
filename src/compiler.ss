@@ -3382,7 +3382,10 @@
     open-bytevector-input-port open-bytevector-output-port
     call-with-bytevector-output-port get-u8 lookahead-u8 get-bytevector-n
     get-bytevector-n! get-bytevector-some get-bytevector-all put-u8
-    put-bytevector))
+    put-bytevector
+    ;; R20 (programs): exit and command-line, prelude definitions that
+    ;; reach the host through the js bridge
+    exit command-line))
 
 ;; ---- the import map ----------------------------------------------
 ;;

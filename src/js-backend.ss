@@ -1268,7 +1268,7 @@
     ((%js-str-len) (list "(W(JSL(" (a 0) ".v)))"))
     ((%js-str-byte) (list "(W(STG[IU(" (a 0) ")]))"))
     ((%js-number) (list "(new JSRef(" (a 0) ".v))"))
-    ((%js-to-number) (list "(new Fl(Number(" (a 0) ".v)))"))
+    ((%js-to-number) (list "(new Fl(JTN(" (a 0) ".v)))"))
     ((%js-eq) (list "((" (a 0) ".v===" (a 1) ".v)?TRUE:FALSE)"))
     ((%js-bool) (list "((" (a 0) ".v)?TRUE:FALSE)"))
     ((%js-undefined) "(new JSRef(void 0))")
@@ -1486,12 +1486,27 @@
     "set(t,k,v){if(typeof k==='string'&&k.startsWith('__goeteia_'))"
     "{LG.set(k,v);return true;}"
     "return Reflect.set(t,k,v,t);}});"
-    "const JGET=(o)=>o[TDX()];"
-    "const JSET=(o,v)=>{o[TDX()]=v;};"
-    "const JCALL=(f,t)=>{const g=AS;AS=[];"
-    "return f.apply(t===GPROX?globalThis:t,g);};"
-    "const JNEW=(c)=>{const g=AS;AS=[];return new c(...g);};"
-    "const JSL=(s)=>{STG=TE.encode(String(s));return STG.length;};")))
+    ;; JD counts the calls from Scheme into JavaScript still open: each
+    ;; of these that can run JavaScript the program did not write (a
+    ;; function, a constructor, a getter, a setter or a Proxy trap,
+    ;; valueOf and toString) counts itself while it runs.  A callback
+    ;; entered while one is open has Scheme frames below it, so an exit
+    ;; reaching JFN there goes on to them (see JFN).  JXT is that exit
+    ;; once JFN has let it through: if JavaScript between them catches
+    ;; it, the call under that JavaScript returns normally and JST
+    ;; throws it again, since after an exit nothing of the program runs
+    "let JD=0,JXT;"
+    "const JST=(r)=>{if(JXT!==void 0)throw JXT;return r;};"
+    "const JGET=(o)=>{const k=TDX();let r;JD++;try{r=o[k];}finally{JD--;}"
+    "return JST(r);};"
+    "const JSET=(o,v)=>{const k=TDX();JD++;try{o[k]=v;}finally{JD--;}JST();};"
+    "const JCALL=(f,t)=>{const g=AS;AS=[];let r;JD++;"
+    "try{r=f.apply(t===GPROX?globalThis:t,g);}finally{JD--;}return JST(r);};"
+    "const JNEW=(c)=>{const g=AS;AS=[];let r;JD++;"
+    "try{r=new c(...g);}finally{JD--;}return JST(r);};"
+    "const JSL=(s)=>{JD++;try{STG=TE.encode(String(s));}finally{JD--;}"
+    "return JST(STG.length);};"
+    "const JTN=(v)=>{let r;JD++;try{r=Number(v);}finally{JD--;}return JST(r);};")))
 
 ;; the reached groups, dependency-closed, in table order
 (define (jkernel-lines)
@@ -1642,8 +1657,17 @@
     (list "const WCH=(f,xs)=>"
           (jgeneric-tr '$wrong-count "f,L2(xs),(f.length<<1),(f.v===1?2:0)") ";"))
    ((string=? name "JFN")
+    ;; after an exit (its code is at __goeteia_exit) the program runs no
+    ;; more: a callback answers undefined at once.  A callback entered
+    ;; with no call from Scheme open below it ends the exit itself
+    ;; quietly; entered from inside one (JD > 0), it lets the exit go on
+    ;; to the Scheme frames below, and keeps it as JXT
     (list "const JFN=(clo)=>(...args)=>{const fr={args,ret:void 0};"
-          "CBS.push(fr);try{" (jgeneric-tr '$jscb "clo") ";}finally{CBS.pop();}"
+          "if(LG.get('__goeteia_exit')!==void 0)return void 0;"
+          "CBS.push(fr);try{" (jgeneric-tr '$jscb "clo") ";}"
+          "catch(e){if(LG.get('__goeteia_exit')!==void 0){"
+          "if(JD===0)return void 0;JXT=e;}throw e;}"
+          "finally{CBS.pop();}"
           "return fr.ret;};"))
    (else (errorf 'goeteia "unknown glue helper:" name))))
 

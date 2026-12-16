@@ -817,13 +817,20 @@ export async function scenario(bytes, {
     w.install();
     const stdout = [];
     let ex = null;
+    const js = makeJsBridge(() => ex);
     const trace = { frames: [], preText: '', postText: '', tags: {}, console: [] };
     try {
         const io = { ...IO_STUB, write_byte: b => stdout.push(b) };
         const { instance } = await WebAssembly.instantiate(
-            bytes, { io, js: makeJsBridge(() => ex) });
+            bytes, { io, js });
         ex = instance.exports;
-        await callMain(ex);
+        try {
+            await callMain(ex);
+        } catch (e) {
+            // an exit ends main quietly here, as on a page; the
+            // trace reports it below
+            if (js.global().__goeteia_exit === undefined) throw e;
+        }
         await new Promise(r => setImmediate(r));
 
         const frame = () => {
@@ -872,6 +879,15 @@ export async function scenario(bytes, {
         trace.stdout = Buffer.from(stdout).toString('utf8');
     } finally {
         w.uninstall();
+    }
+    // A program that exits has stopped, and this stage checks a page
+    // that keeps running: the exit is the failure, by name, whether it
+    // came from main or from a callback during the frames.
+    const code = js.global().__goeteia_exit;
+    if (code !== undefined) {
+        trace.ok = false;
+        trace.exited = code;
+        trace.error = new Error(`the program exited with code ${code}`);
     }
     return trace;
 }
@@ -1455,7 +1471,9 @@ export async function verifyBytes(bytes, checks = DEFAULT_CHECKS, opts = {}) {
             // it did sends them to read the wrong part of their
             // program.  The message already carries `inside setTimeout`
             // or the like; the frame around it has to agree.
-            message: base.asyncErrors && base.asyncErrors.length
+            message: base.exited !== undefined
+                ? e.message
+                : base.asyncErrors && base.asyncErrors.length
                 ? `the module ran, and then a callback it scheduled threw: ${e && e.message}`
                 : `the module threw as soon as it ran: ${e && e.message}`,
             file: null, line: null, col: null,

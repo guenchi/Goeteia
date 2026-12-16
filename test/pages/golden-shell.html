@@ -41,6 +41,19 @@ function makeJsBridge(getExports) {
     let argStack = [];
     let staged = [];
     const cbStack = [];
+    // The calls from Scheme into JavaScript still open: every import
+    // that can run JavaScript the program did not write (a function, a
+    // constructor, a getter, a setter or a Proxy trap, valueOf and
+    // toString) counts itself here while it runs.  A callback entered
+    // while one is open has Scheme frames below it, so an exit reaching
+    // `fn` there goes on to them (see `fn`).  Open calls, not entries:
+    // a main suspended at js-await has none open.
+    let depth = 0;
+    // The exit `fn` let through to the Scheme frames below it.  If
+    // JavaScript between them catches it, the import under that
+    // JavaScript returns normally, and then throws it again: after an
+    // exit nothing of the program runs.
+    let exitThrow;
     const utf8Decoder = new TextDecoder();
     const utf8Encoder = new TextEncoder();
     const localGlobals = new Map();
@@ -82,28 +95,105 @@ function makeJsBridge(getExports) {
         argStack = [];
         return a;
     };
+    // the program has exited: its code is published
+    const exited = () => localGlobals.get('__goeteia_exit') !== undefined;
+    // what a counted import answers once its call has closed
+    const settle = v => {
+        if (exitThrow !== undefined) throw exitThrow;
+        return v;
+    };
     return {
         arg_byte: b => nameBuf.push(b),
         global: () => instanceGlobal,
-        get: obj => obj[takeName()],
-        set: (obj, v) => { obj[takeName()] = v; },
+        get: obj => {
+            const key = takeName();
+            let v;
+            depth++;
+            try {
+                v = obj[key];
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
+        set: (obj, v) => {
+            const key = takeName();
+            depth++;
+            try {
+                obj[key] = v;
+            } finally {
+                depth--;
+            }
+            settle();
+        },
         push: v => argStack.push(v),
-        call: (f, thisv) => f.apply(
-            thisv === instanceGlobal ? globalThis : thisv, takeArgs()),
-        new: ctor => new ctor(...takeArgs()),
+        call: (f, thisv) => {
+            const args = takeArgs();
+            let v;
+            depth++;
+            try {
+                v = f.apply(
+                    thisv === instanceGlobal ? globalThis : thisv, args);
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
+        new: ctor => {
+            const args = takeArgs();
+            let v;
+            depth++;
+            try {
+                v = new ctor(...args);
+            } finally {
+                depth--;
+            }
+            return settle(v);
+        },
         string: () => takeName(),
-        str_len: s => { staged = [...utf8Encoder.encode(String(s))]; return staged.length; },
+        str_len: s => {
+            depth++;
+            try {
+                staged = [...utf8Encoder.encode(String(s))];
+            } finally {
+                depth--;
+            }
+            return settle(staged.length);
+        },
         str_byte: i => staged[i],
         number: x => x,
-        to_number: v => Number(v),
+        to_number: v => {
+            let n;
+            depth++;
+            try {
+                n = Number(v);
+            } finally {
+                depth--;
+            }
+            return settle(n);
+        },
         eq: (a, b) => (a === b ? 1 : 0),
         bool: v => (v ? 1 : 0),
         undefined: () => undefined,
         fn: closure => (...args) => {
+            // after an exit the program runs no more: the listeners it
+            // registered stay registered and answer undefined
+            if (exited()) return undefined;
             const frame = { args, ret: undefined };
             cbStack.push(frame);
             try {
                 getExports()['$jscb'](closure);
+            } catch (e) {
+                // entered with no call from Scheme open below, what
+                // reaches here once the code is published is the
+                // program's exit, which ends this callback quietly.
+                // Inside a call from Scheme it goes on to the Scheme
+                // frames below, and is kept for `settle`.
+                if (exited()) {
+                    if (depth === 0) return undefined;
+                    exitThrow = e;
+                }
+                throw e;
             } finally {
                 cbStack.pop();
             }
@@ -159,7 +249,15 @@ const jsBridgeStubs = {
 // Instantiate an already-compiled module against the DOM bridge and run
 // its main.  Pages that compile Goeteia in the browser hold the bytes
 // rather than a URL, so this is the half of loadGoeteia they need.
-async function runGoeteiaBytes(bytes) {
+//
+// `program`, when given, is published at __goeteia_program, the first
+// element of (command-line).  A browser has no process to end: an
+// (exit) runs the after thunks, publishes its code at __goeteia_exit,
+// calls `onExit` with the code when the page gave one, and ends main
+// (or the callback it ran in) quietly; after it no callback runs
+// Scheme, though the listeners the program registered stay registered
+// (docs/limits.md).  `onExit` is how a page learns the code.
+async function runGoeteiaBytes(bytes, { program, onExit } = {}) {
     let exportsRef = null;
     const io = {
         write_byte: b => loadGoeteia._out.push(b),
@@ -167,19 +265,28 @@ async function runGoeteiaBytes(bytes) {
         path_byte: () => {}, open_read: () => -1, open_write: () => -1,
         fread: () => -1, fwrite: () => {}, fclose: () => {},
     };
+    const bridge = () => {
+        const js = makeJsBridge(() => exportsRef);
+        publish(js.global(), program, onExit);
+        return js;
+    };
     let instance;
+    let js = bridge();
     try {
-        ({ instance } = await WebAssembly.instantiate(
-            bytes, { io, js: makeJsBridge(() => exportsRef) }));
+        ({ instance } = await WebAssembly.instantiate(bytes, { io, js }));
     } catch {
         // an engine that advertises WebAssembly.Suspending yet rejects
         // the import: retry with a pass-through await
-        const js = makeJsBridge(() => exportsRef);
+        js = bridge();
         js.await = p => p;
         ({ instance } = await WebAssembly.instantiate(bytes, { io, js }));
     }
     exportsRef = instance.exports;
-    await callMain(instance.exports);
+    try {
+        await callMain(instance.exports);
+    } catch (e) {
+        if (js.global().__goeteia_exit === undefined) throw e;
+    }
     return instance.exports;
 }
 
@@ -233,8 +340,17 @@ async function compileGoeteiaFrom(urls, compilerUrl = 'goeteia.wasm') {
     return compileGoeteia(texts.join('\n'), compilerUrl);
 }
 
-async function loadGoeteia(url) {
-    return runGoeteiaBytes(await (await fetch(url)).arrayBuffer());
+// `onExit` is as runGoeteiaBytes takes it; the program's name is the
+// URL (see nameOf)
+async function loadGoeteia(url, { onExit } = {}) {
+    return runGoeteiaBytes(await (await fetch(url)).arrayBuffer(),
+                           { program: nameOf(url), onExit });
+}
+
+// the program's name a URL gives: the URL as given, except that a
+// data: URL is the program's bytes and not its name, and gives none
+function nameOf(url) {
+    return /^data:/i.test(String(url)) ? undefined : url;
 }
 loadGoeteia._out = [];
 // A page-global handle: a define-js section (a JS-target Scheme
@@ -273,10 +389,34 @@ const browserIO = () => ({
 // Run a --js compiled module from inline text (a single-file page
 // carries it in an inert <script> tag).  The text is an ES module;
 // scoping it through Function needs only the export keywords gone.
-function runGoeteiaInline(text) {
+// `program` and `onExit` are as runGoeteiaBytes takes them.
+function runGoeteiaInline(text, { program, onExit } = {}) {
     const body = String(text).replace(/^export /gm, '');
-    const main = new Function(body + '\nreturn main;')();
-    return main(browserIO());
+    const [main, rt] = new Function(
+        body + "\nreturn [main, typeof rt === 'undefined' ? undefined : rt];")();
+    return runJsMain(main, rt, program, onExit);
+}
+
+// what a loader publishes on an instance's global for exit and
+// command-line
+function publish(g, program, onExit) {
+    if (program !== undefined) g.__goeteia_program = String(program);
+    if (onExit) g.__goeteia_exit_hook = onExit;
+}
+
+// Run a --js module's main: `program` and `onExit` are published
+// through the module's own proxy, and an exit ends main quietly, as
+// runGoeteiaBytes ends one.  A module without the proxy reaches
+// neither exit nor command-line.
+function runJsMain(main, rt, program, onExit) {
+    const g = rt && rt.global;
+    if (g) publish(g, program, onExit);
+    try {
+        return main(browserIO());
+    } catch (e) {
+        if (g && g.__goeteia_exit !== undefined) return undefined;
+        throw e;
+    }
 }
 
 // The two-artifact entry: the wasm module when the engine has WasmGC,
@@ -288,9 +428,11 @@ function runGoeteiaInline(text) {
 // the fallback, for testing it on a GC engine.
 // how many times each fallback URL has been launched in this page
 const launches = new Map();
-async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
+// `onExit` is as runGoeteiaBytes takes it.
+async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]',
+                                      { onExit } = {}) {
     const forced = new URLSearchParams(location.search).get('goeteia') === 'js';
-    if (!forced && hasWasmGC()) return loadGoeteia(url);
+    if (!forced && hasWasmGC()) return loadGoeteia(url, { onExit });
     if (/\.m?js([?#]|$)/.test(fallback)) {
         // The fallback is imported as a module, which needs no code made
         // from strings (a Content-Security-Policy without 'unsafe-eval'
@@ -318,7 +460,8 @@ async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
                 const response = await fetch(href);
                 if (!response.ok)
                     throw new Error(`${href} not found`);
-                return runGoeteiaInline(await response.text());
+                return runGoeteiaInline(await response.text(),
+                                        { program: nameOf(href), onExit });
             } catch (oldError) {
                 throw new Error(`Goeteia: importing ${spec} failed ` +
                                 `(${importError.message}); fetching it and ` +
@@ -326,11 +469,11 @@ async function loadGoeteiaAuto(url, fallback = 'script[type="goeteia/js"]') {
                                 `(${oldError.message})`);
             }
         }
-        return mod.main(browserIO());
+        return runJsMain(mod.main, mod.rt, nameOf(href), onExit);
     }
     const tag = document.querySelector(fallback);
     if (!tag) throw new Error('no Goeteia fallback on this page');
-    return runGoeteiaInline(tag.textContent);
+    return runGoeteiaInline(tag.textContent, { onExit });
 }
 
 function loadGoeteiaWorker(url, canvas) {

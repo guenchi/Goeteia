@@ -2487,6 +2487,82 @@
   ($switch-to saved)
   (%throw-k tok v))
 
+;; ---- exit and command-line (R6RS, (rnrs programs)) ----
+;;
+;; Both reach the host through the js bridge every module imports, by
+;; names published on this instance's global, as (web args) reads the
+;; arguments: command-line reads __goeteia_program and __goeteia_argv,
+;; exit publishes its code at __goeteia_exit and calls
+;; __goeteia_exit_hook when the host published one.  No import is
+;; added.
+
+;; the JS value at key on obj; key is staged last, after obj
+(define ($host-get obj key)
+  (string-for-each (lambda (c) (%js-arg-byte (char->integer c))) key)
+  (%js-get obj))
+;; the value at key on this instance's global, or #f where the host
+;; published nothing there
+(define ($host-ref key)
+  (let ((v ($host-get (%js-global) key)))
+    (and (%js-bool v) v)))
+;; a JS string as a string
+(define ($host-string r)
+  (let* ((n (%js-str-len r))
+         (s (%make-string n)))
+    (let loop ((i 0))
+      (if (= i n)
+          s
+          (begin
+            (string-set! s i (integer->char (%js-str-byte i)))
+            (loop (+ i 1)))))))
+
+;; the program's name, then its arguments: the name is what the host
+;; published at __goeteia_program (the node runners the path they were
+;; given, the browser loaders the URL), else "goeteia"; a fresh list
+(define (command-line)
+  (let ((name ($host-ref "__goeteia_program"))
+        (argv ($host-ref "__goeteia_argv")))
+    (cons (if name ($host-string name) "goeteia")
+          (if argv
+              (let loop ((i (- (exact (%js-to-number ($host-get argv "length")))
+                               1))
+                         (acc '()))
+                (if (< i 0)
+                    acc
+                    (loop (- i 1)
+                          (cons ($host-string
+                                 ($host-get argv (number->string i)))
+                                acc))))
+              '()))))
+
+;; (exit) and (exit obj) end the program.  The code is obj modulo 256
+;; when obj is an exact integer, 0 with no argument and 1 for anything
+;; else, as Chez answers.  The after thunks run first, innermost first;
+;; then the code is published at __goeteia_exit and handed to
+;; __goeteia_exit_hook, which the node runners publish to end the
+;; process.  Where no hook ends it, the exit throws a token no call/cc
+;; holds: no guard and no handler sees it, since it is not a raise, and
+;; the host's entry points (the caller of main, the bridge's callback
+;; wrapper) end it quietly on finding __goeteia_exit set.
+(define $exit-token (cons 'exit '()))
+(define (exit . obj)
+  (when (and (pair? obj) (pair? (cdr obj)))
+    (assertion-violation 'exit "takes at most one argument" obj))
+  (let ((code (cond ((null? obj) 0)
+                    ((and (integer? (car obj)) (exact? (car obj)))
+                     (mod (car obj) 256))
+                    (else 1))))
+    ($switch-to '())
+    (let ((v (%js-number (fixnum->flonum code))))
+      (string-for-each (lambda (c) (%js-arg-byte (char->integer c)))
+                       "__goeteia_exit")
+      (%js-set! (%js-global) v))
+    (let ((hook ($host-ref "__goeteia_exit_hook")))
+      (when hook
+        (%js-push (%js-number (fixnum->flonum code)))
+        (%js-call hook (%js-global))))
+    (%throw-k $exit-token code)))
+
 ;; ---- vectors ----
 
 (define (make-vector n . fill)

@@ -26,6 +26,7 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { programFailure } from './failure.mjs';
+import { answer, exitProcess, printAnswer } from './run.mjs';
 
 // `args` is published the way run.mjs publishes it, and for the same
 // reason: __goeteia_* resolves per instance only for names published
@@ -45,18 +46,35 @@ import { programFailure } from './failure.mjs';
 // race in place, this refuses -- but only when there is an argument
 // to publish, so an argv-less run of an older artifact behaves
 // exactly as it did.  See docs/limits.md.
-export async function runJsModule(file, input = [], args = []) {
+//
+// `program` and `onExit` are what runModule takes, published through
+// the same proxy; a module without one never reaches exit or
+// command-line, which read the names through it.
+export async function runJsModule(file, input = [], args = [],
+                                  { program, onExit } = {}) {
     const m = await import(pathToFileURL(path.resolve(file)).href);
     const argv = args.map(String);
-    if (m.rt && m.rt.global) {
-        m.rt.global.__goeteia_argv = argv;
+    const g = m.rt && m.rt.global;
+    const out = [];
+    // how much of `out` an answer has handed over
+    let taken = 0;
+    if (g) {
+        // every name is written on every start, unset ones included: a
+        // second start of a cached module would otherwise read the
+        // first one's program, hook and exit code
+        g.__goeteia_argv = argv;
+        g.__goeteia_program =
+            program === undefined ? undefined : String(program);
+        g.__goeteia_exit = undefined;
+        g.__goeteia_exit_hook = onExit
+            ? code => onExit(code, Buffer.from(out.slice(taken)))
+            : undefined;
     } else if (argv.length) {
         throw new Error(
             `${file} was emitted before the module exported rt.global, ` +
             'so its arguments cannot be published to that instance ' +
             'alone; recompile it to pass arguments');
     }
-    const out = [];
     let pos = 0;
 
     let pathBuf = [];
@@ -97,12 +115,17 @@ export async function runJsModule(file, input = [], args = []) {
     try {
         raw = m.main(io);
     } catch (e) {
+        if (g && g.__goeteia_exit !== undefined) {
+            taken = out.length;
+            return answer(out, '', g.__goeteia_exit);
+        }
         throw programFailure(e, Buffer.from(out).toString('utf8'));
     }
     const result = decode(raw, m.rt);
     // drain microtasks, mirroring the wasm runner
     await new Promise(r => setImmediate(r));
-    return { text: Buffer.from(out).toString('utf8'), result };
+    taken = out.length;
+    return answer(out, result, g ? g.__goeteia_exit : undefined);
 }
 
 export function decode(v, rt) {
@@ -128,13 +151,8 @@ if (process.argv[1] &&
         process.exit(1);
     }
     const input = mine[3] ? fs.readFileSync(mine[3]) : [];
-    runJsModule(file, input, theirs)
-        .then(({ text, result }) => {
-            if (text) process.stdout.write(text);
-            if (text && !text.endsWith('\n') && result) process.stdout.write('\n');
-            if (result) console.log(result);
-            if (text && !result && !text.endsWith('\n')) process.stdout.write('\n');
-        })
+    runJsModule(file, input, theirs, { program: file, onExit: exitProcess })
+        .then(printAnswer)
         .catch(e => {
             if (e.output) process.stdout.write(e.output);
             console.error(e.message);
