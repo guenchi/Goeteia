@@ -2434,6 +2434,15 @@ the `*gltf`. `gltf-parse base len` parses GLB bytes already in memory (so
 parsing verifies headlessly). `gltf-load-textures! g k` decodes the
 embedded images and hands each primitive its texture.
 
+A malformed asset is refused, never read past: a JSON field of the
+wrong type, an index or an extent past what it refers to, a node graph
+with a cycle, or a GLB whose JSON chunk is missing or does not parse
+raises an error in the name of `gltf`, and for a field the message
+names it (`accessors[2].componentType`) and the value found. Two kinds
+of accessor that glTF 2.0 allows are not read, and an asset holding
+one is refused as not supported: a sparse accessor, and one with no
+`bufferView`.
+
 ```
 procedure: (gltf-draw! g prog vp [root])
 
