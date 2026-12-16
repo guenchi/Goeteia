@@ -5562,10 +5562,7 @@
          ((= n 0) (emit-fixnum (nary-zero op)))
          ((= n 1) (bitwise2 op (emit-fixnum (nary-zero op)) (car argc) cell))
          (else
-          (let fold ((code (car argc)) (rest (cdr argc)))
-            (if (null? rest)
-                code
-                (fold (bitwise2 op code (car rest) cell) (cdr rest))))))))
+          (nary-fold (lambda (x y) (bitwise2 op x y cell)) argc args cell)))))
      (else (errorf 'goeteia "wrong argument count for primitive:" op)))))
 
 ;; One of the five on two operands of any kind, the eqrefs acode and
@@ -5970,6 +5967,48 @@
             (wrap-int))))
    (else (compile-prim* op args locals cell))))
 
+;; The code of two or more arguments of an n-ary operation combined left
+;; to right by combine, given the arguments' code (codes) and their
+;; source (args).  A fold that combines the first two before evaluating
+;; the third skips the rest when that combination raises (ledger R99).
+;; Where every argument after the second is a literal, a quote form or a
+;; variable reference, which neither has an effect nor raises, nothing
+;; can tell, and the fold is the plain one.  Otherwise every argument is
+;; stored in a local first, in source order, and the fold reads them
+;; back: all or nothing, since a variable read after the first
+;; combination could follow a later argument that assigns it.
+(define (nary-fold combine codes args cell)
+  (define (fold cs)
+    (let loop ((code (car cs)) (rest (cdr cs)))
+      (if (null? rest)
+          code
+          (loop (combine code (car rest)) (cdr rest)))))
+  (if (nary-inert-operands? (cddr args))
+      (fold codes)
+      (let ((sg (nary-args-first codes cell)))
+        (list (car sg) (fold (cdr sg))))))
+
+;; Expressions whose code neither has an effect nor raises: the
+;; literals and quote forms compile-exp compiles to a constant, and a
+;; variable reference, local or top-level (compile-ref).
+(define (nary-inert-operands? es)
+  (or (null? es)
+      (let ((e (car es)))
+        (and (or (symbol? e) (number? e) (boolean? e) (char? e) (string? e)
+                 (and (pair? e) (eq? (resolve-tag (car e)) 'quote)))
+             (nary-inert-operands? (cdr es))))))
+
+;; Each of codes stored in a local: (setup . gets), setup evaluating
+;; them all in source order and gets reading them back.
+(define (nary-args-first codes cell)
+  (let loop ((cs codes) (setup '()) (gets '()))
+    (if (null? cs)
+        (cons (reverse setup) (reverse gets))
+        (let ((t (fresh-local! cell)))
+          (loop (cdr cs)
+                (cons (list (car cs) (local-set t)) setup)
+                (cons (local-get t) gets))))))
+
 (define (compile-prim* op args locals cell)
   ;; arguments compile once, in source order
   (define argc (map-in-order (lambda (a) (compile-exp a locals cell #f)) args))
@@ -5997,10 +6036,7 @@
              (emit-fixnum z)
              (errorf 'goeteia "this primitive needs an argument:" op))))
       (else
-       (let fold ((code (arg 0)) (i 1))
-         (if (= i (length args))
-             code
-             (fold (arith2 op code (arg i) cell) (+ i 1)))))))
+       (nary-fold (lambda (x y) (arith2 op x y cell)) argc args cell))))
     ((quotient remainder)
      (arith2 op (arg 0) (arg 1) cell))
     ((= < %lt %le %eq zero? eq?) (list (pred-i32 op argc cell) (boolify)))

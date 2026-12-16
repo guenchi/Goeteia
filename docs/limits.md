@@ -741,7 +741,10 @@ What is bounded:
   to compile such a function grows about quadratically with the number
   of operands: measured, 2,000 operands 0.7 GB, 5,000 4.2 GB, 10,000
   7.3 GB, 20,000 out of memory (ledger R67).  Sum a long list with
-  `fold-left` instead.
+  `fold-left` instead.  A call of these, or of `bitwise-and`, `-ior` or
+  `-xor`, where an argument after the second is anything but a literal,
+  a quoted datum or a variable takes one more local per argument, so
+  that every argument is evaluated before any is combined (ledger R99).
 - The self-hosted compiler, at node's default stack, compiles a call of
   `list` with 20,000 arguments and an `apply` with 20,000 leading
   arguments.  Procedures of many thousands of *parameters* are not

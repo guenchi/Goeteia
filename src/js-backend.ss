@@ -1028,6 +1028,42 @@
               (when (memq op (cdr e)) (jkernel! (car e))))
             $jp-kernel-groups))
 
+;; A call of the binary helper h folded over n arguments, (a i) each
+;; one's code.  The nested calls combine the first two before evaluating
+;; the third, which a raise there skips (ledger R99); where every
+;; argument after the second is a variable or a number (jsimple-operand,
+;; jsimple-number), nothing can tell, and the nested calls stay.
+;; Otherwise three or more call h<n>, a helper of n parameters (jglue),
+;; so that every argument is evaluated, in order, before any is
+;; combined: all or nothing, since a variable read after the first
+;; combination could follow a later argument that assigns it.
+(define (jnary-call h n a)
+  (if (let simple ((i 2))
+        (or (= i n)
+            (and (or (jsimple-operand (a i)) (jsimple-number (a i)))
+                 (simple (+ i 1)))))
+      (let fold ((code (a 0)) (i 1))
+        (if (= i n)
+            code
+            (fold (list h "(" code "," (a i) ")") (+ i 1))))
+      (list (jhelper! (string-append h (number->string n))) "("
+            (let args ((i 0) (acc '()))
+              (if (= i n)
+                  (jsep "," (reverse acc))
+                  (args (+ i 1) (cons (a i) acc))))
+            ")")))
+;; "JADD3" -> ("JADD" . 3) for the binary helpers jnary-call folds; #f else
+(define (jnary-parts name)
+  (let loop ((bs '("JADD" "JSUB" "JMUL" "JBAND" "JBIOR" "JBXOR")))
+    (and (pair? bs)
+         (let* ((b (car bs)) (k (string-length b)))
+           (if (and (> (string-length name) k)
+                    (string=? (substring name 0 k) b)
+                    (let ((n (string->number (substring name k (string-length name)))))
+                      (and n (exact? n) (integer? n) (>= n 3))))
+               (cons b (string->number (substring name k (string-length name))))
+               (loop (cdr bs)))))))
+
 (define (jp op args trees)
   (define (a i) (list "(" (list-ref trees i) ")"))
   (jkernel-for-op! op)
@@ -1053,11 +1089,8 @@
              (jd z)
              (errorf 'goeteia "this primitive needs an argument:" op))))
       (else
-       (let ((h (jhelper! (case op ((+) "JADD") ((-) "JSUB") (else "JMUL")))))
-         (let fold ((code (a 0)) (i 1))
-           (if (= i (length trees))
-               code
-               (fold (list h "(" code "," (a i) ")") (+ i 1))))))))
+       (jnary-call (jhelper! (case op ((+) "JADD") ((-) "JSUB") (else "JMUL")))
+                   (length trees) a))))
     ((quotient) (list (jhelper! "JQUO") "(" (a 0) "," (a 1) ")"))
     ((remainder) (list (jhelper! "JREM") "(" (a 0) "," (a 1) ")"))
     ((=) (let* ((h (jcmp! "JEQN" '=)) (x (a 0)) (y (a 1))) (list "(" (jcmp-test "JEQN" h x y) "?TRUE:FALSE)")))
@@ -1165,11 +1198,7 @@
         ((= (length trees) 0) (jd (nary-zero op)))
         ((= (length trees) 1)
          (list h "(" (jd (nary-zero op)) "," (a 0) ")"))
-        (else
-         (let fold ((code (a 0)) (i 1))
-           (if (= i (length trees))
-               code
-               (fold (list h "(" code "," (a i) ")") (+ i 1))))))))
+        (else (jnary-call h (length trees) a)))))
     ((bitwise-arithmetic-shift-left)
      (list (jhelper! "JSHL") "(" (a 0) "," (a 1) ")"))
     ((bitwise-arithmetic-shift-right)
@@ -1496,6 +1525,19 @@
                (loop (cdr ks)))))))
 (define (jglue name)
   (cond
+   ;; BASEn (jnary-call): the binary helper folded over n parameters,
+   ;; which the call has all evaluated before the body runs (R99)
+   ((jnary-parts name)
+    => (lambda (bn)
+         (let* ((b (car bn)) (n (cdr bn))
+                (ps (let loop ((i (- n 1)) (acc '()))
+                      (if (< i 0) acc (loop (- i 1) (cons (string-append "a" (number->string i)) acc))))))
+           (list "const " name "=(" (jsep "," ps) ")=>"
+                 (let fold ((code (car ps)) (rest (cdr ps)))
+                   (if (null? rest)
+                       code
+                       (fold (list b "(" code "," (car rest) ")") (cdr rest))))
+                 ";"))))
    ((string=? name "BNRM")
     (list "const BNRM=(b)=>"
           "(b>=-536870912n&&b<=536870911n)?(Number(b)<<1):b;"))
