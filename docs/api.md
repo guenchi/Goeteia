@@ -876,7 +876,7 @@ the far plane never does.
 - `ridx-count` — how many indices -- three per triangle, so this is not the triangle count
 - `ridx-ref` — index `i` of the source, as a vertex number
 - `ridx-u16` — indices as unsigned 16-bit little-endian values in staging at `base`
-- `ridx-u32` — the same for unsigned 32-bit. Assembled by multiplication rather than shifts: an index at or past 2^29 would trap the bitwise operators
+- `ridx-u32` — the same for unsigned 32-bit. Assembled by multiplication rather than shifts: an index at or past 2^29 is a bignum, which either form answers, but the top byte's shift would never be a machine operation, so the arithmetic form is kept
 - `ridx-vector` — indices out of a Scheme vector, one per element
 - `ridx-range` — the non-indexed draw: vertex `i` is triangle corner `i`
 - `ridx-proc` — indices computed on demand by `(get i)`

@@ -62,11 +62,24 @@
   (define ($u24 at) (+ ($u16 at) (* 65536 ($u8 (+ at 2)))))
   (define ($u32 at) (+ ($u24 at) (* 16777216 ($u8 (+ at 3)))))
 
-  (define ($hb v)                       ; floor(log2 v), -1 for 0
-    (let loop ((v v) (n -1))
+  ;; floor(log2 v), -1 for 0.
+  ;; v is a machine-integer slot: the mask makes it one, and keeps the
+  ;; loop off the general path.  The mask is the identity on a
+  ;; non-negative fixnum, and every caller passes one: a byte ($bbr); a
+  ;; symbol's count in $fse-build, from 0 to twice the table's size,
+  ;; which is at most 2^20 (an accuracy log is 5 plus four bits); the
+  ;; remaining count plus one, which the header loop reaches only while
+  ;; the count is positive ($fse-decode-header); and the weight sum and
+  ;; what it leaves of a power of two, below 2^18 because
+  ;; $huf-from-weights refuses a weight above 11 before it shifts.
+  (define ($hb v)
+    (let loop ((v (bitwise-and v #x1FFFFFFF)) (n -1))
       (if (= v 0) n (loop (bitwise-arithmetic-shift-right v 1) (+ n 1)))))
   (define ($shl a n) (bitwise-arithmetic-shift-left a n))
   (define ($shr a n) (bitwise-arithmetic-shift-right a n))
+  ;; 2^take - 1 for take 0 to 8, read under a literal mask so that the
+  ;; read is a machine integer where a computed mask would not be
+  (define $low-mask '#(0 1 3 7 15 31 63 127 255))
 
   ;; read n bits LSB-first from `base' at bit position `bitoff'
   (define ($rble base n bitoff)
@@ -75,8 +88,14 @@
                (bo (bitwise-and bitoff 7)) (res 0))
       (if (<= left 0) res
           (let* ((take (if (< left (- 8 bo)) left (- 8 bo)))
-                 (chunk (bitwise-and ($shr ($u8 at) bo)
-                                     (- ($shl 1 take) 1))))
+                 ;; chunk is a machine-integer slot: $u8 answers a
+                 ;; byte, so its mask changes nothing, and take is 1 to
+                 ;; 8 here (left is positive, bo is 0 to 7), so the
+                 ;; table read is its mask exactly
+                 (chunk (bitwise-and
+                         (bitwise-arithmetic-shift-right
+                          (bitwise-and ($u8 at) 255) bo)
+                         (bitwise-and (vector-ref $low-mask take) 255))))
             (loop (- left take) (+ shift take) (+ at 1) 0
                   (+ res ($shl chunk shift)))))))
 
@@ -289,13 +308,19 @@
       (let s ((i 0))
         (when (< i nsym)
           (let ((w (vector-ref weights i)))
+            ;; a weight is at most 11, the longest code.  A weight read
+            ;; from a malformed stream can be any FSE symbol, up to
+            ;; 255, and the shift below takes any exact integer (ledger
+            ;; R76), so it is refused here, before the shift: this keeps
+            ;; ws below 2^18, which $hb's mask relies on
+            (when (> w 11)
+              (error 'zstd "huffman weight larger than 11" w))
             (when (> w 0) (set! ws (+ ws ($shl 1 (- w 1))))))
           (s (+ i 1))))
       (let* ((mx (+ 1 ($hb ws)))
-             ;; a Huffman code is at most 11 bits long.  A weight read
-             ;; from a malformed stream can be any FSE symbol, and the
-             ;; shift above takes any exact integer (ledger R76), so mx
-             ;; can be anything; the tables below are 2^mx long
+             ;; a Huffman code is at most 11 bits long, and weights of
+             ;; at most 11 can still sum past 2^11; the tables below are
+             ;; 2^mx long
              (mx (if (> mx 11) (error 'zstd "huffman code longer than 11 bits" mx) mx))
              (left (- ($shl 1 mx) ws))
              (lastw (+ 1 ($hb left)))
@@ -385,8 +410,10 @@
                  (let cp ((i 0)) (when (< i rsize) ($scratch-u8! (+ litbuf i) v) (cp (+ i 1))))
                 (vector litbuf rsize (+ at hdr 1) prev-huf)))))
        (else
-        ;; header fields assembled from bytes -- a $u32 is a bignum
-        ;; past 2^30 and bitwise ops on bignums trap
+        ;; header fields assembled from bytes, never from a $u32: a
+        ;; $u32 past 2^29 is a bignum.  The bitwise operators take one
+        ;; (docs/limits.md), but off the machine path, so the byte form
+        ;; is still the better one
         (let*-values
             (((regen comp hdr streams4?)
               (let ((b0 ($u8 at)) (b1 ($u8 (+ at 1))) (b2 ($u8 (+ at 2))))

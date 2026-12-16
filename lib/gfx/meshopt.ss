@@ -80,9 +80,18 @@
   (define ($mo-need who slen n)
     (when (< slen n)
       (error who "source is shorter than the format requires" slen n)))
-  (define ($unzig v)                    ; (-(v&1)) ^ (v>>1)
-    (bitwise-xor (- 0 (bitwise-and v 1))
-                 (bitwise-arithmetic-shift-right v 1)))
+  ;; (-(v&1)) ^ (v>>1), with the negation written as a choice of 0 or -1
+  ;; so that the whole form is a machine integer.  The fixnum mask makes
+  ;; v one, and is the identity on what every caller passes, a
+  ;; non-negative fixnum: a plane byte and a sum of two plane bytes
+  ;; ($mo-deltas), and a varint built by ior of shifted 7-bit groups,
+  ;; which meshopt-index! and meshopt-index-sequence! check with
+  ;; fixnum? before they call this (the second passes it shifted right
+  ;; once).
+  (define ($unzig v)
+    (let ((v (bitwise-and v #x1FFFFFFF)))
+      (bitwise-xor (if (= (bitwise-and v 1) 0) 0 -1)
+                   (bitwise-arithmetic-shift-right v 1))))
 
   ;; ---- the vertex codec (ATTRIBUTES) ----
   ;; version 0: no control bytes, every byte-plane a type-0 zigzag
@@ -90,6 +99,9 @@
   ;; We decode both; the golden exercises version 0
   (define $bits-v0 '#(0 2 4 8))
   (define $bits-v1 '#(0 1 2 4 8))
+  ;; 2^n - 1 for n 0 to 8, read under a literal mask so that the read
+  ;; is a machine integer where a computed mask would not be
+  (define $low-mask '#(0 1 3 7 15 31 63 127 255))
 
   ;; decode one 16-value byte group into out[0..15] from src; returns
   ;; the advanced source pointer.  bits in {0,1,2,4,8}
@@ -104,8 +116,13 @@
           (vector-set! out i ($src-u8 (+ src i))) (c (+ i 1))))
       (+ src 16))
      (else
+      ;; sentinel and enc are machine-integer slots.  The masks change
+      ;; nothing: bits is 1, 2 or 4 here, so the table read is its mask
+      ;; exactly; byte is a byte ($src-u8, or $mo-rev8 of one); and
+      ;; shift is 8 - bits - slot * bits with slot below 8 / bits, so 0
+      ;; to 7.
       (let* ((fixed (quotient (* bits 16) 8))
-             (sentinel (- (bitwise-arithmetic-shift-left 1 bits) 1))
+             (sentinel (bitwise-and (vector-ref $low-mask bits) 255))
              (per (quotient 8 bits)))    ; values per fixed byte
         (let val ((i 0) (ov (+ src fixed)))
           (if (= i 16)
@@ -117,7 +134,8 @@
                      (slot (remainder i per))
                      (shift (- 8 bits (* slot bits)))
                      (enc (bitwise-and
-                           (bitwise-arithmetic-shift-right byte shift)
+                           (bitwise-arithmetic-shift-right
+                            (bitwise-and byte 255) (bitwise-and shift 7))
                            sentinel)))
                 (if (= enc sentinel)
                     (begin (vector-set! out i ($src-u8 ov))
@@ -312,8 +330,10 @@
         ;; type 2: one 32-bit XOR-rotate stream over the whole column.
         ;; The word never exists as one number: assembled 32-bit
         ;; values pass the fixnum range (real float columns carry
-        ;; high bytes), and bitwise operators trap on them -- the
-        ;; same constraint the image CRC works around.  So rot splits
+        ;; high bytes).  The bitwise operators take them
+        ;; (docs/limits.md), but as bignums, off the machine path --
+        ;; the same reason the image CRC keeps 16-bit halves -- so the
+        ;; bytewise form is still the faster one.  So rot splits
         ;; into a byte rotation s and a bit shift r, and each output
         ;; byte of rotl32 is cut from the two source bytes that land
         ;; on it; the xor then runs bytewise too.

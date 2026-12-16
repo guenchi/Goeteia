@@ -292,10 +292,12 @@ can be verified in two stages rather than one.
 
 ### Why this generator and not a wider one
 
-It needs no bitwise operation. Bitwise operators here work on i31-tagged
-fixnums and trap at 2^29 (`docs/limits.md`), while `*` and `mod` stay
-exact without bound: the intermediate `48271 * s` reaches 2^47 and the
-product inside an integer draw reaches 2^60, both computed exactly.
+It needs no bitwise operation. Bitwise operators here are machine
+operations only on i31-tagged fixnums, below 2^29; past that they answer
+exactly, but through the general procedure (`docs/limits.md`). `*` and
+`mod` stay exact without bound as well: the intermediate `48271 * s`
+reaches 2^47 and the product inside an integer draw reaches 2^60, both
+computed exactly.
 
 The trap this avoids is writing a generator against the *fixnum range*
 instead of against the *arithmetic*. That road ends at a modulus small

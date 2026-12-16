@@ -32,14 +32,16 @@
 ;; state once before any of them comes back.
 ;;
 ;; Why this one, rather than a generator with a wider state: it needs no
-;; bitwise operation at all.  Bitwise operators here work on i31-tagged
-;; fixnums and trap at 2^29 (docs/limits.md), while `*` and `mod` stay
-;; exact without bound -- the intermediate 48271 * s reaches 2^47 and the
-;; product inside an integer draw reaches 2^60, both exact.  A generator
-;; written against the fixnum range instead of against the arithmetic
-;; ends up with a modulus that fits in a fixnum, and a period short
-;; enough for one particle system to walk in seconds; that failure is
-;; what this library exists to remove from callers.
+;; bitwise operation at all.  Bitwise operators here are machine
+;; operations only on i31-tagged fixnums, below 2^29; past that they
+;; answer exactly, but through the general procedure (docs/limits.md).
+;; `*` and `mod` stay exact without bound as well -- the intermediate
+;; 48271 * s reaches 2^47 and the product inside an integer draw reaches
+;; 2^60, both exact.  A generator written against the fixnum range
+;; instead of against the arithmetic ends up with a modulus that fits in
+;; a fixnum, and a period short enough for one particle system to walk
+;; in seconds; that failure is what this library exists to remove from
+;; callers.
 ;;
 ;; What it is not: this is not a cryptographic generator.  Two successive
 ;; draws determine the state, so any third party who sees output can

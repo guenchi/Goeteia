@@ -131,9 +131,12 @@
   (define ($u16le at) (+ ($u8 at) (* 256 ($u8 (+ at 1)))))
 
   ;; ---- CRC32 (IEEE, as PNG chunks carry it) -----------------------
-  ;; The register is 32 bits and bitwise operators here trap at 2^29,
-  ;; so it is carried as two 16-bit halves and so is the table.  Every
-  ;; operand below is strictly under 2^16.
+  ;; The register is 32 bits, past the fixnum range, so it is carried
+  ;; as two 16-bit halves and so is the table.  The bitwise operators
+  ;; take any exact integer (docs/limits.md), but a 32-bit register is
+  ;; a bignum whenever it passes 2^29, and a bignum leaves the machine
+  ;; path; halves under 2^16 keep every step on it.  Every operand
+  ;; below is strictly under 2^16.
   (define $crc-hi (make-vector 256 0))
   (define $crc-lo (make-vector 256 0))
   (define ($crc-build!)
@@ -152,16 +155,38 @@
   ($crc-build!)
 
   ;; CRC of the source range [at, at+len), as (values hi lo)
+  ;;
+  ;; hi, lo, idx, shi and slo are machine-integer slots: each is
+  ;; bound or updated only by bitwise forms over literals, slots and
+  ;; masked reads, so the loop runs without testing or boxing them.
+  ;; Keep it so -- a quotient, a remainder or a sum here, or the
+  ;; register kept in a vector, takes the loop back to the general
+  ;; path.  The halves stay in 0..65535, so the shift by 8 is the
+  ;; quotient by 256, the mask 255 the remainder, and the ior of the
+  ;; two disjoint fields their sum.
+  ;;
+  ;; shi and slo are read under the mask 65535 in the loop's arguments.
+  ;; The compiler types a loop's arguments against the bindings outside
+  ;; the loop, where the let* names are unknown, so a bare shi there
+  ;; would leave hi and lo boxed.
   (define ($crc at len)
     (let loop ((i 0) (hi 65535) (lo 65535))
       (if (= i len)
           (values (bitwise-xor hi 65535) (bitwise-xor lo 65535))
-          (let* ((idx (bitwise-xor (bitwise-and lo 255) ($u8 (+ at i))))
-                 (shi (quotient hi 256))
-                 (slo (+ (quotient lo 256) (* 256 (remainder hi 256)))))
+          ;; the masks change no value: $u8 answers a byte, shi and slo
+          ;; stay in 0..65535, and $crc-build! fills both tables with
+          ;; 16-bit halves
+          (let* ((idx (bitwise-xor (bitwise-and lo 255)
+                                   (bitwise-and ($u8 (+ at i)) 255)))
+                 (shi (bitwise-arithmetic-shift-right hi 8))
+                 (slo (bitwise-ior (bitwise-arithmetic-shift-right lo 8)
+                                   (bitwise-arithmetic-shift-left
+                                    (bitwise-and hi 255) 8))))
             (loop (+ i 1)
-                  (bitwise-xor shi (vector-ref $crc-hi idx))
-                  (bitwise-xor slo (vector-ref $crc-lo idx)))))))
+                  (bitwise-xor (bitwise-and shi 65535)
+                               (bitwise-and (vector-ref $crc-hi idx) 65535))
+                  (bitwise-xor (bitwise-and slo 65535)
+                               (bitwise-and (vector-ref $crc-lo idx) 65535)))))))
 
   (define (crc32 src slen)
     ($src-init! src slen)

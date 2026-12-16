@@ -40,6 +40,9 @@
         (bytevector-u8-set! dst at (bitwise-and v 255))))
   (define ($shl a n) (bitwise-arithmetic-shift-left a n))
   (define ($shr a n) (bitwise-arithmetic-shift-right a n))
+  ;; 2^n - 1 for n 0 to 8, read under a literal mask so that the read
+  ;; is a machine integer where a computed mask would not be
+  (define $low-mask '#(0 1 3 7 15 31 63 127 255))
 
   ;; ---- per-mode tables (index by mode 0..18) ----
   (define $wb   '#(4 2 3 2 2 3 2 2 0 2 4 2 3 1 2 4 2 2 5))    ; weight bits
@@ -89,25 +92,50 @@
                        (n (if (< bl bits) bl bits))
                        (v (if (< n bits) ($shr v (- bits n)) v)))
                   (loop (bitwise-ior val ($shl v (- bl n))) (- bl n)))))
-          (let* ((pb (bitwise-and packed (- ($shl 1 bits) 1)))
+          ;; pb is a machine-integer slot.  The fixnum mask is the
+          ;; identity on packed: an endpoint is ep-bits bits read by
+          ;; $rd, ior a trit or quint digit (0 to 4) shifted above them,
+          ;; so it is non-negative and below 2^11.  bits is at most 8
+          ;; ($bise), so the table read is its mask exactly.
+          (let* ((pb (bitwise-and (bitwise-and packed #x1FFFFFFF)
+                                  (bitwise-and (vector-ref $low-mask bits) 255)))
                  (d ($shr packed bits))
                  (a (if (= 1 (bitwise-and pb 1)) 511 0))
                  (c (vector-ref $uqp-c r))
                  (bpos (vector-ref $uqp-b r)))
-            (let ((b 0))
-              (let loop ((i 0))
-                (when (< i 9)
-                  (set! b ($shl b 1))
-                  (let ((p (vector-ref bpos i)))
-                    (when (>= p 0) (set! b (bitwise-ior b (bitwise-and ($shr pb p) 1)))))
-                  (loop (+ i 1))))
-              (let* ((val (+ (* d c) b))
-                     (val (bitwise-xor val a)))
-                (bitwise-ior (bitwise-and a 128) ($shr val 2))))))))
+            ;; b is a loop variable, not an assigned one, so that it is
+            ;; a machine-integer slot rather than a box.  It holds at
+            ;; most 8 bits before each shift (nine steps from 0), so
+            ;; the mask 255 changes nothing and bounds the shift; every
+            ;; swizzle position p is 0 to 5 ($uqp-b), so the mask 7
+            ;; changes nothing either.
+            (let loop ((i 0) (b 0))
+              (if (< i 9)
+                  (let ((p (vector-ref bpos i))
+                        (b2 (bitwise-arithmetic-shift-left (bitwise-and b 255) 1)))
+                    (loop (+ i 1)
+                          (if (>= p 0)
+                              (bitwise-ior
+                               b2
+                               (bitwise-and
+                                (bitwise-arithmetic-shift-right pb (bitwise-and p 7))
+                                1))
+                              b2)))
+                  (let* ((val (+ (* d c) b))
+                         (val (bitwise-xor val a)))
+                    (bitwise-ior (bitwise-and a 128) ($shr val 2)))))))))
 
   ;; interpolate two 8-bit endpoints by a 0..64 weight
+  ;;
+  ;; The inner l and h are machine-integer slots.  The endpoints are
+  ;; bytes by construction ($unq answers 0 to 255, and an endpoint not
+  ;; set stays 255), so the masks change nothing; they bound each shift
+  ;; where the bare parameter would not.
   (define ($interp l h w)
-    (let ((l (bitwise-ior ($shl l 8) l)) (h (bitwise-ior ($shl h 8) h)))
+    (let ((l (bitwise-ior (bitwise-arithmetic-shift-left (bitwise-and l 255) 8)
+                          (bitwise-and l 255)))
+          (h (bitwise-ior (bitwise-arithmetic-shift-left (bitwise-and h 255) 8)
+                          (bitwise-and h 255))))
       ($shr ($shr (+ (* l (- 64 w)) (* h w) 32) 6) 8)))
 
   ;; weight unquant tables by weight-bit count
@@ -186,13 +214,24 @@
   ;; ---- bit reader over the 16-byte block (LSB-first); pos is a box ----
   (define ($rd src p n)
     (if (= n 0) 0
+        ;; The fixnum mask is the identity on the cursor: it starts at
+        ;; the mode's header size and grows by each read's n, which is
+        ;; never negative (a literal, a bundle of 2 to 8, ep-bits, wb or
+        ;; wb - 1 with wb at least 1 outside the solid mode).
         (let loop ((left n) (shift 0)
-                   (at (+ src ($shr (vector-ref p 0) 3)))
+                   (at (+ src (bitwise-arithmetic-shift-right
+                               (bitwise-and (vector-ref p 0) #x1FFFFFFF) 3)))
                    (bo (bitwise-and (vector-ref p 0) 7)) (res 0))
           (if (<= left 0)
               (begin (vector-set! p 0 (+ (vector-ref p 0) n)) res)
+              ;; chunk is a machine-integer slot: the byte load is
+              ;; written out, since $u8 inlined would be a let, and take
+              ;; is 1 to 8 here (left is positive, bo is 0 to 7), so the
+              ;; table read is its mask exactly
               (let* ((take (if (< left (- 8 bo)) left (- 8 bo)))
-                     (chunk (bitwise-and ($shr ($u8 at) bo) (- ($shl 1 take) 1))))
+                     (chunk (bitwise-and
+                             (bitwise-arithmetic-shift-right (%mem-u8-ref at) bo)
+                             (bitwise-and (vector-ref $low-mask take) 255))))
                 (loop (- left take) (+ shift take) (+ at 1) 0
                       (bitwise-ior res ($shl chunk shift))))))))
 
@@ -258,7 +297,7 @@
               (loop (+ i 1)))))))
 
   ;; decode a whole level: blocks laid out row-major, into a w*h RGBA image
-;; The common pattern is a field of the block: 5 bits index tables of 30
+  ;; The common pattern is a field of the block: 5 bits index tables of 30
   ;; (two subsets) and 19 (mode 7) patterns, and 4 bits one of 11 (mode 3),
   ;; so a block can name a pattern no table has (ledger R98).  A procedure
   ;; of its own, called from each arm: a let or an inlined >= in the

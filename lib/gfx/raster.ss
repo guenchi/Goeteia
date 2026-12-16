@@ -443,9 +443,13 @@
         (let ((o (+ base (* i 2))))
           (+ (%mem-u8-ref o) (* 256 (%mem-u8-ref (+ o 1))))))))
 
-  ;; assembled by multiplication rather than shifts: an index at or
-  ;; past 2^29 would trap the bitwise operators, and the arithmetic
-  ;; form says the same thing without that edge.
+  ;; assembled by multiplication rather than shifts.  An index at or
+  ;; past 2^29 is a bignum, which the bitwise operators take as the
+  ;; arithmetic does (docs/limits.md), so either form answers it.  But
+  ;; the top byte's shift by 24 is never a machine operation (a byte's
+  ;; 8 bits plus 24 pass 29), and past 2^29 it calls the general
+  ;; procedure, so shifts would not be the faster form here; the
+  ;; arithmetic one stays.
   (define (ridx-u32 base count)
     ($make-ridx count
       (lambda (i)

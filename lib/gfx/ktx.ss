@@ -361,9 +361,10 @@
   ;; From the Khronos bitstream specification and the reference
   ;; transcoder's constants.  Every stream is LSB-first bits.
 
-  ;; ---- bit reader: #(ptr end buf count); buf stays under 2^30 so
-  ;; it never leaves fixnum range (refill caps at 30 live bits, and
-  ;; no read needs more than 16)
+  ;; ---- bit reader: #(ptr end buf count); buf stays under 2^29, so
+  ;; it never leaves fixnum range: a refill adds a byte only while the
+  ;; count is below the read's n, and no read asks for more than 22
+  ;; bits, so the count reaches at most 29 live bits
   (define ($br at end) (vector at end 0 0))
   (define ($br-refill! b n)
     (let fill ()
@@ -385,14 +386,35 @@
                         (vector-ref b 2) n))
       (vector-set! b 3 (- (vector-ref b 3) n))
       v))
-  ;; peek n bits (up to 16) without consuming, and drop k after a
-  ;; table hit -- the fast-table decode's two halves
+  ;; 2^n - 1 for n 0 to 22, read under a literal mask so that the read
+  ;; is a machine integer where a computed mask would not be
+  (define $low-mask
+    '#(0 1 3 7 15 31 63 127 255 511 1023 2047 4095 8191 16383 32767
+       65535 131071 262143 524287 1048575 2097151 4194303))
+  ;; peek n bits (up to 22) without consuming, and drop k after a
+  ;; table hit -- the fast-table decode's two halves.
+  ;;
+  ;; The fixnum mask on the buffer is the identity: the buffer is a
+  ;; sum of bytes shifted under its live count, and holds at most 29
+  ;; live bits, because a refill adds a byte only while the count is
+  ;; below the read's n and no read asks for more than 22 bits --
+  ;; $br-peek refuses more, here, and $br-bits's callers ask for at
+  ;; most 14.  Masked, the buffer is a machine integer for the and and
+  ;; the shift below, where the bare vector read would not be.
   (define ($br-peek b n)
+    (when (> n 22)
+      (error 'ktx "bit peek wider than 22 bits" n))
     ($br-refill! b n)
-    (bitwise-and (vector-ref b 2)
-                 (- (bitwise-arithmetic-shift-left 1 n) 1)))
+    (bitwise-and (bitwise-and (vector-ref b 2) #x1FFFFFFF)
+                 (bitwise-and (vector-ref $low-mask n) #x3FFFFF)))
+  ;; k is a code length, 1 to 16 ($huff-build counts lengths in a
+  ;; 17-place vector, and its Kraft check refuses an over-subscribed
+  ;; set), and its one caller takes it from the fast table, which holds
+  ;; codes of at most 10 bits; the mask 31 changes nothing
   (define ($br-drop! b k)
-    (vector-set! b 2 (bitwise-arithmetic-shift-right (vector-ref b 2) k))
+    (vector-set! b 2 (bitwise-arithmetic-shift-right
+                      (bitwise-and (vector-ref b 2) #x1FFFFFFF)
+                      (bitwise-and k 31)))
     (vector-set! b 3 (- (vector-ref b 3) k)))
   (define ($br-vlc b chunk)             ; basis variable-length count
     (let loop ((shift 0) (out 0))
@@ -673,6 +695,10 @@
 
   ;; basis selector -> raw ETC1 selector bits
   (define $sel->etc1 '#(3 2 0 1))
+  ;; 2^bit for bit 0 to 7: $blk-etc1! places a selector bit by this
+  ;; table, read under a literal mask, instead of a shift by a variable
+  ;; count
+  (define $bit-at '#(1 2 4 8 16 32 64 128))
 
   ;; ---- the slice: per-block (endpoint, selector) state machine,
   ;; emitting straight into the caller's block writer ----
@@ -824,9 +850,15 @@
                   (when (< x 4)
                     (let ((gx (+ (* bx 4) x)))
                       (when (< gx w)
+                        ;; s is a machine integer: the masks make row and
+                        ;; x typed leaves and bound the shift.  They
+                        ;; change nothing: a selector reads bits 0 to 7
+                        ;; of row only, and x runs 0 to 3.
                         (let* ((s (bitwise-and
                                    (bitwise-arithmetic-shift-right
-                                    row (* x 2))
+                                    (bitwise-and row 255)
+                                    (bitwise-arithmetic-shift-left
+                                     (bitwise-and x 3) 1))
                                    3))
                                (m (vector-ref tab s))
                                (at (+ dst (* (+ (* gy w) gx) 4))))
@@ -886,32 +918,39 @@
         (%mem-u8-set! (+ at 6) 0) (%mem-u8-set! (+ at 7) 0)
         (let px ((x 0))
           (when (< x 4)
-            (let ((row-shift (* x 2)))
-              (let py ((y 0))
-                (when (< y 4)
-                  (let* ((row (vector-ref rows (+ rbase y)))
-                         (bs (bitwise-and
-                              (bitwise-arithmetic-shift-right
-                               row row-shift)
-                              3))
-                         (raw (vector-ref $sel->etc1 bs))
-                         (bi (+ (* x 4) y))
-                         (bofs (- 7 (quotient bi 8)))
-                         (bit (bitwise-and bi 7)))
-                    ;; LSB plane in bytes 6..7, MSB plane in 4..5
-                    (%mem-u8-set!
-                     (+ at bofs)
-                     (bitwise-ior (%mem-u8-ref (+ at bofs))
-                                  (bitwise-arithmetic-shift-left
-                                   (bitwise-and raw 1) bit)))
-                    (%mem-u8-set!
-                     (+ at (- bofs 2))
-                     (bitwise-ior (%mem-u8-ref (+ at (- bofs 2)))
-                                  (bitwise-arithmetic-shift-left
-                                   (bitwise-arithmetic-shift-right
-                                    raw 1)
-                                   bit))))
-                  (py (+ y 1)))))
+            (let py ((y 0))
+              (when (< y 4)
+                ;; bs, raw and bit are machine integers, and so is each
+                ;; byte written below.  The masks change nothing: a
+                ;; selector reads bits 0 to 7 of row only, x runs 0 to
+                ;; 3, and $sel->etc1 holds 0 to 3.  A bit is placed by a
+                ;; table of single bits rather than a shift by the
+                ;; variable bit, which would leave the machine path.
+                (let* ((row (vector-ref rows (+ rbase y)))
+                       (bs (bitwise-and
+                            (bitwise-arithmetic-shift-right
+                             (bitwise-and row 255)
+                             (bitwise-arithmetic-shift-left
+                              (bitwise-and x 3) 1))
+                            3))
+                       (raw (bitwise-and (vector-ref $sel->etc1 bs) 3))
+                       (bi (+ (* x 4) y))
+                       (bofs (- 7 (quotient bi 8)))
+                       (bit (bitwise-and bi 7)))
+                  ;; LSB plane in bytes 6..7, MSB plane in 4..5
+                  (%mem-u8-set!
+                   (+ at bofs)
+                   (bitwise-ior (%mem-u8-ref (+ at bofs))
+                                (if (= (bitwise-and raw 1) 0)
+                                    0
+                                    (bitwise-and (vector-ref $bit-at bit) 255))))
+                  (%mem-u8-set!
+                   (+ at (- bofs 2))
+                   (bitwise-ior (%mem-u8-ref (+ at (- bofs 2)))
+                                (if (= (bitwise-and raw 2) 0)
+                                    0
+                                    (bitwise-and (vector-ref $bit-at bit) 255)))))
+                (py (+ y 1))))
             (px (+ x 1)))))))
 
   ;; BC1: endpoints from the block's brightest and darkest ETC1S
@@ -949,22 +988,37 @@
           (%mem-u8-set! (+ at 3) (quotient c1 256))
           (let py ((y 0))
             (when (< y 4)
-              (let ((row (vector-ref rows (+ rbase y))))
+              ;; the row's four 2-bit selectors, each mapped and put
+              ;; back in its place, written out rather than looped so
+              ;; that every shift count is a literal: r8 is a
+              ;; machine-integer slot and the byte a machine integer.
+              ;; The masks change nothing: a selector reads bits 0 to 7
+              ;; of row only, and map holds 0 to 3.
+              (let ((r8 (bitwise-and (vector-ref rows (+ rbase y)) 255)))
                 (%mem-u8-set!
                  (+ at 4 y)
-                 (let px ((x 0) (out 0))
-                   (if (= x 4)
-                       out
-                       (px (+ x 1)
-                           (+ out
-                              (bitwise-arithmetic-shift-left
-                               (vector-ref
-                                map
-                                (bitwise-and
-                                 (bitwise-arithmetic-shift-right
-                                  row (* x 2))
-                                 3))
-                               (* x 2))))))))
+                 (bitwise-ior
+                  (bitwise-ior
+                   (bitwise-and (vector-ref map (bitwise-and r8 3)) 3)
+                   (bitwise-arithmetic-shift-left
+                    (bitwise-and
+                     (vector-ref map (bitwise-and
+                                      (bitwise-arithmetic-shift-right r8 2) 3))
+                     3)
+                    2))
+                  (bitwise-ior
+                   (bitwise-arithmetic-shift-left
+                    (bitwise-and
+                     (vector-ref map (bitwise-and
+                                      (bitwise-arithmetic-shift-right r8 4) 3))
+                     3)
+                    4)
+                   (bitwise-arithmetic-shift-left
+                    (bitwise-and
+                     (vector-ref map (bitwise-and
+                                      (bitwise-arithmetic-shift-right r8 6) 3))
+                     3)
+                    6)))))
               (py (+ y 1))))))))
 
   ;; ---- the public transcode ----

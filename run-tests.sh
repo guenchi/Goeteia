@@ -589,6 +589,9 @@ DOCS_OUT="$T/docs-mjs.out"
 # through run_mjs and not beside the browser checks below precisely
 # because it must not stand down with them.
 run_mjs test/shader-functions-are-reached.mjs
+# Which generic bitwise calls the bundled decoders' hot functions still
+# emit: only the ones M56 leaves for later.
+run_mjs test/decoder-hot-loops-are-typed.mjs
 # Whether the tree digest's reach was DECIDED for every tracked file:
 # each one is hashed or exempted with a check that is re-run here.
 run_mjs test/digest-reach-is-decided.mjs

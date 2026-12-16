@@ -615,7 +615,14 @@ answered inline, and anything else calls the general procedure, which
 answers a bignum and refuses what is not an exact integer.  That test
 and branch is the cost of operands of any size, and it falls on the
 code that shifts and masks values it cannot bound: the bundled decoders
-above all.
+above all.  Such code can show the compiler a bound it cannot find for
+itself.  A `bitwise-and` with #x1FFFFFFF is the identity on a
+non-negative fixnum and makes it a machine integer.  A mask or bit read
+from a table under a literal mask, such as
+`(bitwise-and (vector-ref masks n) 255)`, replaces one computed by a
+shift of a variable count.  Each such mask carries a comment naming the
+bound it relies on, because a value outside the bound is cut to the
+mask's bits without any error.
 
 **What it used to do.**
 - An operand of 2^29 or more trapped: an uncatchable `illegal cast` on
