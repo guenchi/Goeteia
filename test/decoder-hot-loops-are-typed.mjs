@@ -42,6 +42,35 @@
 // reads red, each function holding its base count above.  The walker's
 // row reads red with the walker before its array instructions were
 // corrected: 472 of 477 bodies.
+//
+// M61 (archive/goeteia-m61-2026-12-17.md) adds a second list: the
+// mask-path tests left in each function's code (wasm-walk's maskTests).
+// A masked leaf of a typed tree whose operand is not typed tests that
+// operand at run time -- an i31 with its low bit clear -- before it
+// unwraps it, and M59 measured those tests as the decoders' remaining
+// cost on wasm.  The counts are the approved proposal's
+// (archive/goeteia-m61-2026-12-17/step1/PROPOSAL.md with amendments 1
+// and 2), the base 26ed724 in brackets:
+//   $out-copy!, $out-fill!  0  new; $out-u8! [1] is gone
+//   $rd             2 [3]   the cursor read once
+//   $unq            3 [4]   b's update written in the self-call
+//   $interp         4 [4]   not edited (amendment 1)
+//   uastc-decode!   0 [4]   bytes stored unmasked
+//   $blk-rgba!      3 [4]   the row's selectors carried in a slot
+//   $blk-etc1!      4 [8]   a row at a time, its two tables gone
+//   $blk-bc1!       3 [7]   the map read without a test (amendment 2)
+//   $mo-group       2 [3]   each fixed byte read once into a register
+// and at their base counts $crc 3, $hb 1, $rble 3, $br-peek 2,
+// $br-drop! 2 and $mo-deltas 11.  A count above the list's is EXTRA: a
+// test the ruling removes is back, or a new one appeared.  A count below
+// it is MISSING: a test the ruling leaves is gone, as a compiler change
+// that types more operands would do; if that is meant, re-pin it.
+//
+// ON THE BASE (26ed724's libraries) every edited row reads EXTRA, and
+// $out-copy! and $out-fill! are not in the product.  UNDER THE MUTANT
+// that drops compile-and-operand's test (M59 step 1b's mutB), every row
+// with a count above 0 reads MISSING: the walker counts that test and
+// nothing else.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -113,5 +142,35 @@ for (const [name, want] of Object.entries(EXPECT)) {
                   `${name}: ${got.length} sites ${JSON.stringify(got)}, want ${want.length}`
                   + (extra.length ? `; EXTRA ${JSON.stringify(extra)}` : '')
                   + (missing.length ? `; MISSING ${JSON.stringify(missing)}` : ''));
+    });
+}
+
+const MASK = {
+    'gfx/image:$crc': 3,
+    'gfx/zstd:$hb': 1,
+    'gfx/zstd:$rble': 3,
+    'gfx/zstd:$out-copy!': 0,
+    'gfx/zstd:$out-fill!': 0,
+    'gfx/uastc:$rd': 2,
+    'gfx/uastc:$unq': 3,
+    'gfx/uastc:$interp': 4,
+    'uastc-decode!': 0,
+    'gfx/ktx:$br-peek': 2,
+    'gfx/ktx:$br-drop!': 2,
+    'gfx/ktx:$blk-rgba!': 3,
+    'gfx/ktx:$blk-etc1!': 4,
+    'gfx/ktx:$blk-bc1!': 3,
+    'gfx/meshopt:$mo-deltas': 11,
+    'gfx/meshopt:$mo-group': 2,
+};
+
+for (const [name, want] of Object.entries(MASK)) {
+    test(`${name} keeps only the mask-path tests the ruling leaves`, () => {
+        const r = m.maskTests(name);
+        assert.ok(r, `${name} is not in the product`);
+        assert.ok(r.clean, `${name}: the walker desynced in its code`);
+        assert.ok(r.count === want,
+                  `${name}: ${r.count} mask-path tests, want ${want}`
+                  + (r.count > want ? '; EXTRA' : r.count < want ? '; MISSING' : ''));
     });
 }

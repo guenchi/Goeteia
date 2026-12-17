@@ -116,42 +116,39 @@
           (vector-set! out i ($src-u8 (+ src i))) (c (+ i 1))))
       (+ src 16))
      (else
-      ;; sentinel and enc are machine-integer slots.  The masks change
+      ;; Two passes.  The first places the 16 fields: the fixed bytes'
+      ;; range is checked once for all of them, each is read once, and
+      ;; its fields are taken from the low end of a register shifted
+      ;; right by bits.  A 1-bit group is stored bit-reversed, so its
+      ;; fields come from the low end in order; a 2- or 4-bit group's
+      ;; come from the high end, so they land in reverse.  The second
+      ;; pass, in field order, gives each field that holds the sentinel
+      ;; the next byte after the fixed ones.
+      ;;
+      ;; bs, sentinel and r are machine-integer slots.  The masks change
       ;; nothing: bits is 1, 2 or 4 here, so the table read is its mask
-      ;; exactly; byte is a byte ($src-u8, or $mo-rev8 of one); and
-      ;; shift is 8 - bits - slot * bits with slot below 8 / bits, so 0
-      ;; to 7.
+      ;; exactly.
       (let* ((fixed (quotient (* bits 16) 8))
+             (bs (bitwise-and bits 7))
              (sentinel (bitwise-and (vector-ref $low-mask bits) 255))
-             (per (quotient 8 bits)))    ; values per fixed byte
+             (per (quotient 8 bits)))
+        (when (or (< src $mo-lo) (> (+ src fixed) $mo-hi))
+          (error 'meshopt "source read out of bounds" src $mo-lo $mo-hi))
+        (let byte ((j 0))
+          (when (< j fixed)
+            (let field ((k 0) (r (%mem-u8-ref (+ src j))))
+              (when (< k per)
+                (vector-set! out (+ (* j per) (if (= bits 1) k (- per 1 k)))
+                             (bitwise-and r sentinel))
+                (field (+ k 1) (bitwise-arithmetic-shift-right r bs))))
+            (byte (+ j 1))))
         (let val ((i 0) (ov (+ src fixed)))
           (if (= i 16)
               ov
-              (let* ((bi (+ src (quotient i per)))
-                     (byte (if (= bits 1)
-                               ($mo-rev8 ($src-u8 bi))
-                               ($src-u8 bi)))
-                     (slot (remainder i per))
-                     (shift (- 8 bits (* slot bits)))
-                     (enc (bitwise-and
-                           (bitwise-arithmetic-shift-right
-                            (bitwise-and byte 255) (bitwise-and shift 7))
-                           sentinel)))
-                (if (= enc sentinel)
-                    (begin (vector-set! out i ($src-u8 ov))
-                           (val (+ i 1) (+ ov 1)))
-                    (begin (vector-set! out i enc)
-                           (val (+ i 1) ov))))))))))
-
-  ;; reverse the 8 bits of a byte (1-bit groups are stored reversed)
-  (define ($mo-rev8 b)
-    (let loop ((i 0) (r 0) (b b))
-      (if (= i 8)
-          r
-          (loop (+ i 1)
-                (bitwise-ior (bitwise-arithmetic-shift-left r 1)
-                             (bitwise-and b 1))
-                (bitwise-arithmetic-shift-right b 1)))))
+              (if (= (vector-ref out i) sentinel)
+                  (begin (vector-set! out i ($src-u8 ov))
+                         (val (+ i 1) (+ ov 1)))
+                  (val (+ i 1) ov))))))))
 
   ;; decode one byte-plane of `va` values (va a multiple of 16) into
   ;; plane[0..va-1]; header selects each group's bit width.  Returns

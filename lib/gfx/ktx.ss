@@ -693,13 +693,6 @@
                                (bitwise-arithmetic-shift-right v 2)))
   (define ($clamp8 v) (if (< v 0) 0 (if (> v 255) 255 v)))
 
-  ;; basis selector -> raw ETC1 selector bits
-  (define $sel->etc1 '#(3 2 0 1))
-  ;; 2^bit for bit 0 to 7: $blk-etc1! places a selector bit by this
-  ;; table, read under a literal mask, instead of a shift by a variable
-  ;; count
-  (define $bit-at '#(1 2 4 8 16 32 64 128))
-
   ;; ---- the slice: per-block (endpoint, selector) state machine,
   ;; emitting straight into the caller's block writer ----
   (define ($slice-decode! sgd at len nbx nby emit!)
@@ -846,27 +839,22 @@
             (let ((row (vector-ref rows (+ rbase y)))
                   (gy (+ (* by 4) y)))
               (when (< gy h)
-                (let px ((x 0))
+                ;; rs holds the row's selectors not yet placed, two bits
+                ;; per column from column 0 up.  It is a machine-integer
+                ;; slot: it starts from the mask, which changes nothing
+                ;; since a row is a byte, and moves by a shift of 2.
+                (let px ((x 0) (rs (bitwise-and row 255)))
                   (when (< x 4)
                     (let ((gx (+ (* bx 4) x)))
                       (when (< gx w)
-                        ;; s is a machine integer: the masks make row and
-                        ;; x typed leaves and bound the shift.  They
-                        ;; change nothing: a selector reads bits 0 to 7
-                        ;; of row only, and x runs 0 to 3.
-                        (let* ((s (bitwise-and
-                                   (bitwise-arithmetic-shift-right
-                                    (bitwise-and row 255)
-                                    (bitwise-arithmetic-shift-left
-                                     (bitwise-and x 3) 1))
-                                   3))
+                        (let* ((s (bitwise-and rs 3))
                                (m (vector-ref tab s))
                                (at (+ dst (* (+ (* gy w) gx) 4))))
                           (%mem-u8-set! at ($clamp8 (+ r m)))
                           (%mem-u8-set! (+ at 1) ($clamp8 (+ g m)))
                           (%mem-u8-set! (+ at 2) ($clamp8 (+ bl m)))
                           (%mem-u8-set! (+ at 3) 255))))
-                    (px (+ x 1))))))
+                    (px (+ x 1) (bitwise-arithmetic-shift-right rs 2))))))
             (py (+ y 1)))))))
 
   ;; alpha rides its own grayscale slice: same decode, but only the
@@ -916,42 +904,39 @@
         (%mem-u8-set! (+ at 3) (+ 64 (* in 8) in))
         (%mem-u8-set! (+ at 4) 0) (%mem-u8-set! (+ at 5) 0)
         (%mem-u8-set! (+ at 6) 0) (%mem-u8-set! (+ at 7) 0)
-        (let px ((x 0))
-          (when (< x 4)
-            (let py ((y 0))
-              (when (< y 4)
-                ;; bs, raw and bit are machine integers, and so is each
-                ;; byte written below.  The masks change nothing: a
-                ;; selector reads bits 0 to 7 of row only, x runs 0 to
-                ;; 3, and $sel->etc1 holds 0 to 3.  A bit is placed by a
-                ;; table of single bits rather than a shift by the
-                ;; variable bit, which would leave the machine path.
-                (let* ((row (vector-ref rows (+ rbase y)))
-                       (bs (bitwise-and
-                            (bitwise-arithmetic-shift-right
-                             (bitwise-and row 255)
-                             (bitwise-arithmetic-shift-left
-                              (bitwise-and x 3) 1))
-                            3))
-                       (raw (bitwise-and (vector-ref $sel->etc1 bs) 3))
-                       (bi (+ (* x 4) y))
-                       (bofs (- 7 (quotient bi 8)))
-                       (bit (bitwise-and bi 7)))
+        ;; A row at a time: texel (x, y) is bit y + 4 * (x mod 2) of
+        ;; byte 7 - x / 2 of its plane, so the bits of a row land in any
+        ;; order and the planes are the same once all are placed.
+        (let py ((y 0))
+          (when (< y 4)
+            ;; rs holds the row's selectors not yet placed, two bits per
+            ;; column from column 0 up, and bit is the texel's bit in its
+            ;; plane byte.  Both are machine-integer slots: each starts
+            ;; from a mask, which changes nothing since a row is a byte
+            ;; and y runs 0 to 3, and moves by a shift of 2 or an xor
+            ;; of 4.  bofs is the byte, 7 for columns 0 and 1, 6 after.
+            (let px ((x 0)
+                     (rs (bitwise-and (vector-ref rows (+ rbase y)) 255))
+                     (bit (bitwise-and y 3))
+                     (bofs 7))
+              (when (< x 4)
+                ;; raw is ETC1's selector for basis selector bs, which
+                ;; runs 3 2 0 1; one is 2^bit, a right shift of 128,
+                ;; both machine integers
+                (let* ((bs (bitwise-and rs 3))
+                       (raw (bitwise-xor (bitwise-xor bs 3)
+                                         (bitwise-arithmetic-shift-right bs 1)))
+                       (one (bitwise-arithmetic-shift-right 128 (bitwise-xor bit 7))))
                   ;; LSB plane in bytes 6..7, MSB plane in 4..5
-                  (%mem-u8-set!
-                   (+ at bofs)
-                   (bitwise-ior (%mem-u8-ref (+ at bofs))
-                                (if (= (bitwise-and raw 1) 0)
-                                    0
-                                    (bitwise-and (vector-ref $bit-at bit) 255))))
-                  (%mem-u8-set!
-                   (+ at (- bofs 2))
-                   (bitwise-ior (%mem-u8-ref (+ at (- bofs 2)))
-                                (if (= (bitwise-and raw 2) 0)
-                                    0
-                                    (bitwise-and (vector-ref $bit-at bit) 255)))))
-                (py (+ y 1))))
-            (px (+ x 1)))))))
+                  (when (= (bitwise-and raw 1) 1)
+                    (%mem-u8-set! (+ at bofs)
+                                  (bitwise-ior (%mem-u8-ref (+ at bofs)) one)))
+                  (when (= (bitwise-and raw 2) 2)
+                    (%mem-u8-set! (+ at (- bofs 2))
+                                  (bitwise-ior (%mem-u8-ref (+ at (- bofs 2))) one))))
+                (px (+ x 1) (bitwise-arithmetic-shift-right rs 2)
+                    (bitwise-xor bit 4) (if (= x 1) 6 bofs))))
+            (py (+ y 1)))))))
 
   ;; BC1: endpoints from the block's brightest and darkest ETC1S
   ;; colors, midpoints on BC1's interpolants -- the simple path (the
@@ -977,11 +962,16 @@
              (rows (vector-ref sgd 2))
              (rbase (* sel 4))
              (at (+ dst (* (+ (* by nbx) bx) 8))))
-        (let-values (((c0 c1 map)
-                      (cond
-                       ((> hi lo) (values hi lo '#(1 3 2 0)))
-                       ((< hi lo) (values lo hi '#(0 2 3 1)))
-                       (else (values hi lo '#(0 0 0 0))))))
+        ;; mp is the selector map, entry s in bits 2s and 2s + 1: 45
+        ;; packs 1 3 2 0, 120 packs 0 2 3 1, and 0 maps every selector
+        ;; to 0.  It is a machine-integer slot, so each entry is read by
+        ;; a shift and a mask with no test; a let-values here would make
+        ;; the body a lambda that captures mp and boxes it.  The
+        ;; endpoints are swapped exactly when lo is above hi, which is
+        ;; when mp is 120.
+        (let* ((mp (if (> hi lo) 45 (if (< hi lo) 120 0)))
+               (c0 (if (= mp 120) lo hi))
+               (c1 (if (= mp 120) hi lo)))
           (%mem-u8-set! at (remainder c0 256))
           (%mem-u8-set! (+ at 1) (quotient c0 256))
           (%mem-u8-set! (+ at 2) (remainder c1 256))
@@ -992,31 +982,38 @@
               ;; back in its place, written out rather than looped so
               ;; that every shift count is a literal: r8 is a
               ;; machine-integer slot and the byte a machine integer.
-              ;; The masks change nothing: a selector reads bits 0 to 7
-              ;; of row only, and map holds 0 to 3.
+              ;; The mask changes nothing: a selector reads bits 0 to 7
+              ;; of row only.  Selector s maps to bits 2s and 2s + 1
+              ;; of mp.
               (let ((r8 (bitwise-and (vector-ref rows (+ rbase y)) 255)))
                 (%mem-u8-set!
                  (+ at 4 y)
                  (bitwise-ior
                   (bitwise-ior
-                   (bitwise-and (vector-ref map (bitwise-and r8 3)) 3)
+                   (bitwise-and
+                    (bitwise-arithmetic-shift-right
+                     mp (bitwise-arithmetic-shift-left (bitwise-and r8 3) 1))
+                    3)
                    (bitwise-arithmetic-shift-left
                     (bitwise-and
-                     (vector-ref map (bitwise-and
-                                      (bitwise-arithmetic-shift-right r8 2) 3))
+                     (bitwise-arithmetic-shift-right
+                      mp (bitwise-arithmetic-shift-left
+                          (bitwise-and (bitwise-arithmetic-shift-right r8 2) 3) 1))
                      3)
                     2))
                   (bitwise-ior
                    (bitwise-arithmetic-shift-left
                     (bitwise-and
-                     (vector-ref map (bitwise-and
-                                      (bitwise-arithmetic-shift-right r8 4) 3))
+                     (bitwise-arithmetic-shift-right
+                      mp (bitwise-arithmetic-shift-left
+                          (bitwise-and (bitwise-arithmetic-shift-right r8 4) 3) 1))
                      3)
                     4)
                    (bitwise-arithmetic-shift-left
                     (bitwise-and
-                     (vector-ref map (bitwise-and
-                                      (bitwise-arithmetic-shift-right r8 6) 3))
+                     (bitwise-arithmetic-shift-right
+                      mp (bitwise-arithmetic-shift-left
+                          (bitwise-and (bitwise-arithmetic-shift-right r8 6) 3) 1))
                      3)
                     6)))))
               (py (+ y 1))))))))

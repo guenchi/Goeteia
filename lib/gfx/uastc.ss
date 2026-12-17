@@ -33,11 +33,14 @@
   (import (rnrs))
 
   (define ($u8 at) (%mem-u8-ref at))
-  (define ($u8! at v) (%mem-u8-set! at (bitwise-and v 255)))
+  ;; v is a byte: every caller passes an interpolated endpoint, a byte
+  ;; read by $rd, or a literal.  It is stored without a mask: the memory
+  ;; store writes its low 8 bits, and bytevector-u8-set! refuses a value
+  ;; outside 0 to 255.
   (define ($dst-u8! dst at v)
     (if (fixnum? dst)
-        ($u8! (+ dst at) v)
-        (bytevector-u8-set! dst at (bitwise-and v 255))))
+        (%mem-u8-set! (+ dst at) v)
+        (bytevector-u8-set! dst at v)))
   (define ($shl a n) (bitwise-arithmetic-shift-left a n))
   (define ($shr a n) (bitwise-arithmetic-shift-right a n))
   ;; 2^n - 1 for n 0 to 8, read under a literal mask so that the read
@@ -109,18 +112,22 @@
             ;; the mask 255 changes nothing and bounds the shift; every
             ;; swizzle position p is 0 to 5 ($uqp-b), so the mask 7
             ;; changes nothing either.
+            ;;
+            ;; b's update is written out in the self-call rather than
+            ;; through a let of the body: the compiler types a loop's
+            ;; arguments against the bindings outside the loop, and a
+            ;; let of the body there would leave b boxed.
             (let loop ((i 0) (b 0))
               (if (< i 9)
-                  (let ((p (vector-ref bpos i))
-                        (b2 (bitwise-arithmetic-shift-left (bitwise-and b 255) 1)))
+                  (let ((p (vector-ref bpos i)))
                     (loop (+ i 1)
-                          (if (>= p 0)
-                              (bitwise-ior
-                               b2
+                          (bitwise-ior
+                           (bitwise-arithmetic-shift-left (bitwise-and b 255) 1)
+                           (if (>= p 0)
                                (bitwise-and
                                 (bitwise-arithmetic-shift-right pb (bitwise-and p 7))
-                                1))
-                              b2)))
+                                1)
+                               0))))
                   (let* ((val (+ (* d c) b))
                          (val (bitwise-xor val a)))
                     (bitwise-ior (bitwise-and a 128) ($shr val 2)))))))))
@@ -218,22 +225,28 @@
         ;; the mode's header size and grows by each read's n, which is
         ;; never negative (a literal, a bundle of 2 to 8, ep-bits, wb or
         ;; wb - 1 with wb at least 1 outside the solid mode).
-        (let loop ((left n) (shift 0)
-                   (at (+ src (bitwise-arithmetic-shift-right
-                               (bitwise-and (vector-ref p 0) #x1FFFFFFF) 3)))
-                   (bo (bitwise-and (vector-ref p 0) 7)) (res 0))
-          (if (<= left 0)
-              (begin (vector-set! p 0 (+ (vector-ref p 0) n)) res)
-              ;; chunk is a machine-integer slot: the byte load is
-              ;; written out, since $u8 inlined would be a let, and take
-              ;; is 1 to 8 here (left is positive, bo is 0 to 7), so the
-              ;; table read is its mask exactly
-              (let* ((take (if (< left (- 8 bo)) left (- 8 bo)))
-                     (chunk (bitwise-and
-                             (bitwise-arithmetic-shift-right (%mem-u8-ref at) bo)
-                             (bitwise-and (vector-ref $low-mask take) 255))))
-                (loop (- left take) (+ shift take) (+ at 1) 0
-                      (bitwise-ior res ($shl chunk shift))))))))
+        ;; pos is the cursor read once, a machine-integer slot under the
+        ;; fixnum mask
+        (let ((pos (bitwise-and (vector-ref p 0) #x1FFFFFFF)))
+          (let loop ((left n) (shift 0)
+                     (at (+ src (bitwise-arithmetic-shift-right pos 3)))
+                     (bo (bitwise-and pos 7)) (res 0))
+            (if (<= left 0)
+                (begin (vector-set! p 0 (+ (vector-ref p 0) n)) res)
+                ;; chunk is a machine-integer slot: the byte load is
+                ;; written out, since $u8 inlined would be a let.  A read
+                ;; that takes the rest of the byte needs no mask: the
+                ;; shift alone leaves its 8 - bo bits.  One that ends
+                ;; inside the byte takes left bits, 1 to 7 there, and the
+                ;; table read is its mask exactly.
+                (let* ((take (if (< left (- 8 bo)) left (- 8 bo)))
+                       (chunk (if (< left (- 8 bo))
+                                  (bitwise-and
+                                   (bitwise-arithmetic-shift-right (%mem-u8-ref at) bo)
+                                   (bitwise-and (vector-ref $low-mask left) 255))
+                                  (bitwise-arithmetic-shift-right (%mem-u8-ref at) bo))))
+                  (loop (- left take) (+ shift take) (+ at 1) 0
+                        (bitwise-ior res ($shl chunk shift)))))))))
 
   (define (uastc-emit! dst mode subsets comps er wb planes ccs eps pat weights)
     (let* ((tc (if (< comps 4) comps 4))
@@ -447,10 +460,12 @@
                               (when (< px w)
                                 (let ((s (* (+ (* tyi 4) txi) 4))
                                       (d (+ dst (* (+ (* py w) px) 4))))
-                                  ($u8! d (bytevector-u8-ref scratch s))
-                                  ($u8! (+ d 1) (bytevector-u8-ref scratch (+ s 1)))
-                                  ($u8! (+ d 2) (bytevector-u8-ref scratch (+ s 2)))
-                                  ($u8! (+ d 3) (bytevector-u8-ref scratch (+ s 3))))))
+                                  ;; a bytevector's element is a byte,
+                                  ;; stored as it is
+                                  (%mem-u8-set! d (bytevector-u8-ref scratch s))
+                                  (%mem-u8-set! (+ d 1) (bytevector-u8-ref scratch (+ s 1)))
+                                  (%mem-u8-set! (+ d 2) (bytevector-u8-ref scratch (+ s 2)))
+                                  (%mem-u8-set! (+ d 3) (bytevector-u8-ref scratch (+ s 3))))))
                             (tx (+ txi 1))))))
                     (ty (+ tyi 1))))
                 (bx (+ bxi 1))))

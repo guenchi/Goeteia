@@ -184,6 +184,28 @@ const leb = () => { let r = 0, s = 0, x; do { x = u8[p++]; r |= (x & 127) << s; 
         }
         return { clean, functions: code.length, sites: found.sort() };
     };
-    return { names, bodies, nImports, walk, inspect, walkClean, codeOf, sites };
+    // The mask-path tests left in one named function's code (codeOf): the
+    // calls of $band2 whose three preceding instructions are local.get,
+    // i32.const and ref.i31.  That is the slow branch compile-and-operand
+    // (src/compiler.ss) emits for an operand of a typed bitwise-and with a
+    // literal mask when the operand is not itself typed: the operand, the
+    // mask as a fixnum, the call.  Each such call stands for a run-time
+    // test of its operand, an i31 whose low bit is clear, which M59 found
+    // to be the decoders' remaining cost on wasm.  A bitwise2 site passes
+    // two locals instead and is counted by sites, not here.
+    const maskTests = (want) => {
+        const code = codeOf(want); if (!code) return null;
+        let clean = true, count = 0;
+        for (const f of code) {
+            const b = bodies[f - nImports]; const r = walk(b[0], b[1]); clean = clean && r.clean;
+            r.insns.forEach(([op, g], i) => {
+                if (op === 0x10 && names.get(g) === '$band2' && i >= 3
+                    && r.insns[i - 1][0] === 0xfb1c && r.insns[i - 2][0] === 0x41
+                    && r.insns[i - 3][0] === 0x20) count++;
+            });
+        }
+        return { clean, functions: code.length, count };
+    };
+    return { names, bodies, nImports, walk, inspect, walkClean, codeOf, sites, maskTests };
 }
 export const OP = { 'f64.add': 0xa0, 'f64.mul': 0xa2, 'call': 0x10, 'struct.new': 0xfb00, 'struct.get': 0xfb02, 'ref.cast': 0xfb16 };

@@ -50,10 +50,31 @@
       (error 'zstd "truncated input"))
     (%mem-u8-ref at))
   (define ($mem-u8 at) (%mem-u8-ref at))
-  (define ($out-u8! at v)
-    (when (or (< at $dst-start) (>= at $dst-end))
-      (error 'zstd "output exceeds destination"))
-    (%mem-u8-set! at (bitwise-and v 255)))
+  ;; n bytes copied from src to dst, front to back, so that a match
+  ;; whose source overlaps its destination repeats what it has just
+  ;; written.  The destination range is checked once for the copy: a
+  ;; byte of it falls outside exactly when dst is below the start or
+  ;; dst + n is past the end, so the same copies are refused as by a
+  ;; check per byte, though now before any byte of them is written.
+  ;; Each byte is a load stored unmasked: a byte load is a machine
+  ;; integer, and the store writes its low 8 bits.
+  (define ($out-copy! dst src n)
+    (when (> n 0)
+      (when (or (< dst $dst-start) (> (+ dst n) $dst-end))
+        (error 'zstd "output exceeds destination"))
+      (let cp ((i 0))
+        (when (< i n)
+          (%mem-u8-set! (+ dst i) (%mem-u8-ref (+ src i)))
+          (cp (+ i 1))))))
+  ;; n copies of the byte v at dst, the range checked once as above
+  (define ($out-fill! dst v n)
+    (when (> n 0)
+      (when (or (< dst $dst-start) (> (+ dst n) $dst-end))
+        (error 'zstd "output exceeds destination"))
+      (let cp ((i 0))
+        (when (< i n)
+          (%mem-u8-set! (+ dst i) v)
+          (cp (+ i 1))))))
   (define ($scratch-u8! at v)
     (when (or (< at $scratch-start) (>= at $scratch-end))
       (error 'zstd "literal block exceeds scratch space"))
@@ -494,7 +515,7 @@
     (let ((b0 ($u8 at)))
       (if (= b0 0)
           (begin
-            (let cp ((i 0)) (when (< i litlen) ($out-u8! (+ dpos i) ($mem-u8 (+ litbuf i))) (cp (+ i 1))))
+            ($out-copy! dpos litbuf litlen)
             (vector (+ dpos litlen) pll pof pml ir0 ir1 ir2))
           (let-values
               (((nseq nat)
@@ -519,7 +540,7 @@
                     (if (= n nseq)
                         (let ((rem (- litlen litpos)))
                           (when (< rem 0) (error 'zstd "literal lengths exceed block"))
-                          (let cp ((i 0)) (when (< i rem) ($out-u8! (+ dpos i) ($mem-u8 (+ litbuf litpos i))) (cp (+ i 1))))
+                          ($out-copy! dpos (+ litbuf litpos) rem)
                           (vector (+ dpos rem) llt oft mlt r0 r1 r2))
                         (let* ((llc ($fse-peek llt lls))
                                (mlc ($fse-peek mlt mls))
@@ -540,11 +561,11 @@
                                               (else (values (- r0 1) (- r0 1) r0 r1)))))))
                             (when (> (+ litpos llen) litlen)
                               (error 'zstd "literal lengths exceed block"))
-                            (let cp ((i 0)) (when (< i llen) ($out-u8! (+ dpos i) ($mem-u8 (+ litbuf litpos i))) (cp (+ i 1))))
+                            ($out-copy! dpos (+ litbuf litpos) llen)
                             (let ((ms (- (+ dpos llen) offset)))
                               (when (or (<= offset 0) (< ms $dst-start))
                                 (error 'zstd "match offset precedes output"))
-                              (let cp ((i 0)) (when (< i mlen) ($out-u8! (+ dpos llen i) ($mem-u8 (+ ms i))) (cp (+ i 1))))
+                              ($out-copy! (+ dpos llen) ms mlen)
                               (let ((dpos (+ dpos llen mlen)) (litpos (+ litpos llen)))
                                 (if (= (+ n 1) nseq)
                                     (loop (+ n 1) lls ofs mls dpos litpos nr0 nr1 nr2)
@@ -599,10 +620,9 @@
            ((= btype 0)
             (when (> (+ bat bsize) $src-end)
               (error 'zstd "truncated raw block"))
-            (let cp ((i 0))
-              (when (< i bsize)
-                ($out-u8! (+ dpos i) ($u8 (+ bat i)))
-                (cp (+ i 1))))
+            ;; the source range was checked just above, and bat is past
+            ;; the block header, which was read from inside the source
+            ($out-copy! dpos bat bsize)
             (if (= lastblk 1)
                 (begin (set! $frame-in-end (+ bat bsize))
                        (- (+ dpos bsize) dst))
@@ -610,10 +630,7 @@
                       huf llt oft mlt r0 r1 r2)))
            ((= btype 1)
             (let ((v ($u8 bat)))
-              (let cp ((i 0))
-                (when (< i bsize)
-                  ($out-u8! (+ dpos i) v)
-                  (cp (+ i 1))))
+              ($out-fill! dpos v bsize)
               (if (= lastblk 1)
                   (begin (set! $frame-in-end (+ bat 1))
                          (- (+ dpos bsize) dst))
