@@ -134,10 +134,7 @@ most expensive trap there is.
   fine; treat them as opaque.
 - DON'T put >~1000 constants in one procedure (the top level is one
   procedure): "param count of 1001". DO split across procedures.
-- DON'T expect bitwise operators to be fast on operands ≥ 2^29: they
-  answer any exact integer, but only fixnums (below 2^29) take the
-  machine operation; a larger one goes through the general procedure
-  (`docs/limits.md`).
+- DON'T expect fast bitwise ops on operands ≥ 2^29 (exact, slow path).
 
 **CSS values** — `lib/web/css.ss`. A unit's SECOND argument is the
 digits after the point **as written**: `(em 1 20)` = 1.2em, `(em 0 9)`
