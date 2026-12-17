@@ -28,9 +28,21 @@
 ;;
 ;; Top-level forms:
 ;;   (attribute T name) (uniform T name) (varying T name)
+;;   (array T N)           -- in place of T in those three and in a
+;;                            uniform-block member: "T name[N];".  N is
+;;                            an exact positive integer, or a symbol,
+;;                            which is a name and is written as it
+;;                            stands, so a const declared first can
+;;                            size an array, as GLSL allows:
+;;                            (const int N 4) (uniform (array vec4 N) u)
+;;                            -> "const int N = 4; uniform vec4 u[N];"
+;;                            That the name is an integral const is
+;;                            GLSL's compiler's to judge, as for every
+;;                            other name in the forms
 ;;   (precision P T)
 ;;   (out loc T name)      -- a fragment output at an explicit
-;;                            location; ESSL 3.00 only (MRT), and it
+;;                            location, an exact non-negative integer;
+;;                            ESSL 3.00 only (MRT), and it
 ;;                            replaces gl_FragColor in that shader
 ;;   (const T name expr)   -> "const T name = expr;"
 ;;   (define (name param ...) RET stmt ...)
@@ -264,6 +276,22 @@
         (string-append (symbol->string (car p)) " "
                        (symbol->string (cadr p)))))
 
+  ;; The size N of an (array T N) type, wherever one is declared: in
+  ;; attribute, uniform and varying, on the ES 3.00 in and out path,
+  ;; and as a uniform-block member.  One rule for all of them, which
+  ;; glsl-check applies before any text exists: an exact positive
+  ;; integer, or a symbol.  A symbol is a name, written as it stands
+  ;; like every other name in the forms, so a const declared first
+  ;; can size an array; the forms track no declarations, and GLSL's
+  ;; compiler refuses a name that is not an integral const.  An
+  ;; expression is not taken: a const declared with it is the way to
+  ;; write one.
+  (define ($glsl-array-size? n)
+    (or (symbol? n) (and (integer? n) (exact? n) (> n 0))))
+
+  (define ($glsl-array-size->string n)
+    (if (symbol? n) (symbol->string n) (number->string n)))
+
   (define (form->glsl f)
     (case (car f)
       ((attribute uniform varying)
@@ -271,7 +299,8 @@
            (string-append (symbol->string (car f)) " "
                           (symbol->string (cadr (cadr f))) " "
                           (symbol->string (caddr f))
-                          "[" (number->string (caddr (cadr f))) "]; ")
+                          "[" ($glsl-array-size->string (caddr (cadr f)))
+                          "]; ")
            (string-append (symbol->string (car f)) " "
                           (symbol->string (cadr f)) " "
                           (symbol->string (caddr f)) "; ")))
@@ -562,21 +591,53 @@
           ($glsl-check-literals (car y))
           (loop (cdr y))))))
 
+  ;; A declared type T, or (array T N): the size is spelled into the
+  ;; shader, so it is checked here, by the one rule above
+  ;; $glsl-array-size? states, and not left to number->string to
+  ;; refuse in its own name or to print whatever it is given.
+  (define ($glsl-check-type t)
+    (when (pair? t)
+      (let ((n ($glsl-nth t 2)))
+        (unless ($glsl-array-size? n)
+          (error 'glsl
+                 (string-append
+                  "an array size is an exact positive integer, or the "
+                  "name of a const declared before the array")
+                 n)))))
+
+  ;; The location of (out loc T name) is spelled into the shader as a
+  ;; layout location.  It is not bounded above: how many draw buffers
+  ;; there are is the device's to say, and the GL refuses past it.
+  (define ($glsl-check-location loc)
+    (unless ($glsl-count? loc)
+      (error 'glsl
+             "a fragment output's location is an exact non-negative integer"
+             loc)))
+
   ;; Only names the *user* introduces are checked.  The DSL's own
   ;; structure words sit in head position -- attribute, varying, out
   ;; in (out 0 vec4 name), uniform-block -- and type names sit in
   ;; type position; neither is a declared identifier, so neither is
-  ;; matched against the tables.
+  ;; matched against the tables.  The counts a form spells into the
+  ;; shader, an array's size and an output's location, are checked
+  ;; with it.
   (define ($glsl-check-form f)
     ($glsl-check-literals f)
     (if (pair? f)
         (case (car f)
           ((attribute uniform varying)
-           ($glsl-check-name (symbol->string (car f)) ($glsl-nth f 2)))
+           (begin ($glsl-check-type ($glsl-nth f 1))
+                  ($glsl-check-name (symbol->string (car f))
+                                    ($glsl-nth f 2))))
           ((out)                        ; (out loc T name)
-           ($glsl-check-name "fragment output" ($glsl-nth f 3)))
+           (begin ($glsl-check-location ($glsl-nth f 1))
+                  ($glsl-check-name "fragment output" ($glsl-nth f 3))))
           ((uniform-block)              ; (uniform-block Name (T m) ...)
            (begin ($glsl-check-name "uniform block" ($glsl-nth f 1))
+                  (let loop ((ms ($glsl-drop f 2)))
+                    (when (pair? ms)
+                      ($glsl-check-type ($glsl-nth (car ms) 0))
+                      (loop (cdr ms))))
                   ($glsl-check-each "uniform block member"
                                     ($glsl-drop f 2) 1)))
           ;; (const T name expr): its initializer is an expression, so
@@ -635,7 +696,8 @@
          (if (pair? (cadr f))
              (string-append kw " " (symbol->string (cadr (cadr f))) " "
                             (symbol->string (caddr f))
-                            "[" (number->string (caddr (cadr f))) "]; ")
+                            "[" ($glsl-array-size->string (caddr (cadr f)))
+                            "]; ")
              (string-append kw " " (symbol->string (cadr f)) " "
                             (symbol->string (caddr f)) "; "))))
       ((out)
@@ -661,7 +723,8 @@
                           (string-append
                            "highp " (symbol->string (cadr (car m))) " "
                            (symbol->string (cadr m))
-                           "[" (number->string (caddr (car m))) "]; ")
+                           "[" ($glsl-array-size->string (caddr (car m)))
+                           "]; ")
                           (string-append "highp "
                                          (symbol->string (car m)) " "
                                          (symbol->string (cadr m)) "; ")))

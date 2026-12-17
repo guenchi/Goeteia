@@ -34,6 +34,12 @@
 ;; rule, in registration order, as a (web css) rule list -- append it
 ;; to the page's stylesheet before rendering.
 ;;
+;; (@media N decl ...) is a max-width query of N em.  N is an exact
+;; non-negative integer or a finite non-negative flonum, spelled as
+;; number->string spells it (42 -> "42em", 42.5 -> "42.5em");
+;; anything else, an exact ratio or a string among them, is refused by
+;; styled at the call, before the style is registered.
+;;
 ;; Discipline: interned classes are static and self-contained.
 ;; Runtime-dynamic styling belongs to signals and CSS variables, not
 ;; here -- the registry fills while the page is BUILT and renders
@@ -74,7 +80,30 @@
      ((symbol? v) ($class-join acc (symbol->string v)))
      (else (error 'styled "a class attribute must be a string" v))))
 
+  ;; The width of each (@media N decl ...) in a style set, checked at
+  ;; the call.  styled only registers a style; its text is built later,
+  ;; by styled-css, for every style registered so far, so a width
+  ;; registered unchecked would make every later styled-css fail, far
+  ;; from the call that wrote it.  A ratio would print as "85/2em" and
+  ;; a string is not a number of em: unlike a (web css) scalar, where a
+  ;; string is the whole value, N here is only the number.
+  (define ($media-widths-check sty)
+    (let loop ((ds sty))
+      (when (pair? ds)
+        (let ((d (car ds)))
+          (when (and (pair? d) (eq? (car d) '@media))
+            (let ((n (if (pair? (cdr d)) (cadr d) #f)))
+              (unless (or (and (integer? n) (exact? n) (>= n 0))
+                          (and (flonum? n) (finite? n) (>= n 0.0)))
+                (error 'styled
+                       (string-append
+                        "a media width is a non-negative number of em: "
+                        "an exact integer or a finite flonum")
+                       n)))))
+        (loop (cdr ds)))))
+
   (define (styled tag name sty . kids)
+    ($media-widths-check sty)
     (let ((cls (intern-style! name sty)))
       (if (and (pair? kids) (pair? (car kids)) (eq? (car (car kids)) '@))
           (let ((attrs (cdr (car kids))))

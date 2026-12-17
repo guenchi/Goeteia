@@ -182,6 +182,11 @@ a function call. `glsl300-vs->string` / `glsl300-fs->string` emit
 array — `((array mat4 256) u_joints)` — which is how a block carries a
 palette; std140 gives a `mat4` array the tight 64-byte stride, so such a
 block maps one to one onto a run of matrices in staging memory.
+An array's size, there and in `attribute`, `uniform` and `varying`, is an
+exact positive integer or a symbol, the name of an integral `const`
+declared before it, which is written as it stands; anything else, and an
+`out` location that is not an exact non-negative integer, is refused by
+`glsl-check` before any text is built.
 Every position that *introduces* a name — the three global
 declarations, `out`, a `const`, uniform-block names and members, function
 names and parameters (the last part of a qualified one), `local`, and a

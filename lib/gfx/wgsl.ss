@@ -466,6 +466,16 @@
           ((const)
            (error 'wgsl
                   "a top-level (const ...) does not travel to WGSL yet" f))
+          ;; (workgroup W): the x size, spelled into the compute entry
+          ;; point.  No upper bound: the limit is the adapter's, and
+          ;; pipeline creation refuses past it.  A name is not taken,
+          ;; since a top-level const does not travel (above), so it
+          ;; would name nothing.
+          ((workgroup)
+           (let ((w ($wgsl-nth f 1)))
+             (unless (and (integer? w) (exact? w) (> w 0))
+               (error 'wgsl "a workgroup size is an exact positive integer"
+                      w))))
           ;; (define (name param ...) RET stmt ...)
           ((define)
            (let ((head ($wgsl-nth f 1)))
@@ -621,6 +631,10 @@
   ;;     (local uint i gid.x)
   ;;     (if (>= i (array-length ps)) (return))
   ;;     (local P p (at ps i)) ... (set! (at ps i) p))
+  ;;
+  ;; (workgroup W) sets the workgroup's x size, 64 when there is no
+  ;; such form.  W is an exact positive integer; wgsl-check refuses
+  ;; anything else, a const's name included.
   (define (wgsl-compute->string forms)
     (wgsl-check forms)
     (let* ((structs (filter (lambda (f) (eq? (car f) 'struct)) forms))
