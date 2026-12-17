@@ -64,8 +64,8 @@
   (fs-slurp! path base cap))
 
 ;; FNV-1a over staging memory, as two 16-bit halves: a 32-bit product
-;; would otherwise have to pass through a bitwise operator, and those
-;; trap above 2^29 here
+;; would be a bignum, which a bitwise operator answers exactly (since
+;; M50) but only on the generic path
 (define (fnv base len)
   (let loop ((i 0) (hi 33052) (lo 40389))    ; 0x811C9DC5
     (if (= i len)

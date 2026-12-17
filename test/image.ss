@@ -406,8 +406,10 @@
           (equal? (rgba DST 24 11 3) '(127 15 7 255))
           (equal? (rgba DST 24 5 1) '(127 200 2 255))))
 
-;; FNV-1a over the whole RGBA buffer, carried as two 16-bit halves
-;; because a 32-bit product cannot go through a bitwise operator here
+;; FNV-1a over the whole RGBA buffer, carried as two 16-bit halves so
+;; that every bitwise operation stays on fixnums: a 32-bit product would
+;; be a bignum, which a bitwise operator answers exactly (since M50) but
+;; only on the generic path
 (define (fnv base len)
   (let loop ((i 0) (hi 33052) (lo 40389))    ; 0x811C9DC5
     (if (= i len)

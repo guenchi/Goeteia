@@ -309,7 +309,6 @@
                     (cc (+ c 1)))))
               (loop (+ i 1)))))))
 
-  ;; decode a whole level: blocks laid out row-major, into a w*h RGBA image
   ;; The common pattern is a field of the block: 5 bits index tables of 30
   ;; (two subsets) and 19 (mode 7) patterns, and 4 bits one of 11 (mode 3),
   ;; so a block can name a pattern no table has (ledger R98).  A procedure
@@ -438,6 +437,7 @@
   (define ($nby h) (quotient (+ h 3) 4))
   (define (uastc-level-bytes w h) (* ($nbx w) ($nby h) 16))
 
+  ;; decode a whole level: blocks laid out row-major, into a w*h RGBA image
   (define (uastc-decode! src dst w h)
     (let* ((nbx ($nbx w))
            (nby ($nby h)))

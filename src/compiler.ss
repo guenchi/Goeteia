@@ -237,6 +237,7 @@
 (define (global-set g) (list #x24 (uleb g)))
 (define (local-get i) (list #x20 (uleb i)))
 (define (local-set i) (list #x21 (uleb i)))
+(define (local-tee i) (list #x22 (uleb i)))
 (define OP-DROP #x1A)
 (define OP-REF-EQ #xD3)
 (define OP-I32-EQZ #x45)
@@ -5420,27 +5421,49 @@
 
 ;; One operand of a typed bitwise-and whose other operand is the
 ;; literal mask m.  A typed operand is compiled as any other; one that
-;; is not is evaluated on the generic path and tested once: an i31 is
-;; unwrapped, and anything else goes to the prelude's $band2 with m,
-;; whose answer -- within m's bits, or a raise for an operand that is
-;; not an exact integer -- is a fixnum and is unwrapped.  The tree then
-;; ands with m as always, which changes nothing on the slow path.
+;; is not is evaluated on the generic path and tested once, in the
+;; shape bitwise2's fast path uses: br_on_cast tests and casts it in one
+;; step, so an i31 is read once.  A fixnum, an i31 whose low bit is
+;; clear, is unwrapped.  Anything else -- a character, an i31 with the
+;; low bit set, or a value that is not an i31 -- goes to the prelude's
+;; $band2 with m, whose answer (within m's bits, or a raise for an
+;; operand that is not an exact integer) is a fixnum and is unwrapped.
+;; The tree then ands with m as always, which changes nothing on the
+;; slow path.
+;;
+;;   block $out (result i32)
+;;     block $slow
+;;       block (result i31ref) t; br_on_cast 0 eq->i31; drop; br 1 end
+;;       i31.get_s; local.tee r; and 1; br_if 0
+;;       local.get r; shr_s 1; br 1
+;;     end
+;;     t m call $band2, unwrapped
+;;   end
 (define (compile-and-operand x m locals cell)
   (if (i32-expr? x locals)
       (compile-i32 x locals cell)
+      ;; two lets, not one, as in checked-shift: each allocates a local
       (let ((t (fresh-local! cell)))
+       (let ((r (i32-scratch! cell)))
         (list (compile-exp x locals cell #f) (local-set t)
-              ;; a fixnum: an i31 whose low bit is clear (a character is
-              ;; an i31 with it set, and goes to $band2, which refuses it)
-              (local-get t) (gc-op #x14 T-I31)
-              #x04 T-I32
-              (local-get t) (untag) (i32const 1) #x71 OP-I32-EQZ
-              #x05 (i32const 0) #x0B
-              #x04 T-I32
-              (local-get t) (unwrap-int)
-              #x05
+              #x02 T-I32
+              #x02 #x40
+              #x02 T-I31
+              (local-get t)
+              ;; br_on_cast, flags 1: the input may be null, the output
+              ;; not; the label is the enclosing block, eq to i31
+              (gc-op #x18) #x01 (uleb 0) T-EQREF T-I31
+              #x1A
+              #x0C (uleb 1)
+              #x0B
+              (gc-op #x1D) (local-tee r)
+              ;; a character is an i31 with its low bit set
+              (i32const 1) #x71 #x0D (uleb 0)
+              (local-get r) (i32const 1) #x75
+              #x0C (uleb 1)
+              #x0B
               (local-get t) (emit-fixnum m) (generic-call '$band2) (unwrap-int)
-              #x0B))))
+              #x0B)))))
 
 ;; the two operands of a typed tree's binary operation, in source order
 (define (compile-i32-operands rop e locals cell)

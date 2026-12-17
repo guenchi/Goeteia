@@ -601,7 +601,8 @@ take exact integers of any size (since 2026-11-15, ledger R76).
 **Where the machine operation stops.** A bitwise form compiles to the
 bare machine operation only when every operand is known to be a fixnum:
 a literal, a variable the compiler keeps as a machine integer, a byte
-load, or another such operation.  A left shift qualifies only when its
+load from staging memory (`%mem-u8-ref`; a `bytevector-u8-ref` is not
+one), or another such operation.  A left shift qualifies only when its
 count is a literal and its operand has a bound the compiler can see --
 a literal, a mask with a non-negative literal, a byte load, a remainder
 by a literal -- whose bit length plus the count is at most 29, so the
@@ -612,17 +613,34 @@ time; a bignum is masked by the general procedure first, and anything
 that is not an exact integer, a character included, is refused by it.
 Every other call tests both operands at run time: two fixnums are
 answered inline, and anything else calls the general procedure, which
-answers a bignum and refuses what is not an exact integer.  That test
-and branch is the cost of operands of any size, and it falls on the
-code that shifts and masks values it cannot bound: the bundled decoders
-above all.  Such code can show the compiler a bound it cannot find for
-itself.  A `bitwise-and` with #x1FFFFFFF is the identity on a
-non-negative fixnum and makes it a machine integer.  A mask or bit read
-from a table under a literal mask, such as
-`(bitwise-and (vector-ref masks n) 255)`, replaces one computed by a
-shift of a variable count.  Each such mask carries a comment naming the
-bound it relies on, because a value outside the bound is cut to the
-mask's bits without any error.
+answers a bignum and refuses what is not an exact integer.
+
+That run-time test is the cost of operands of any size, and a literal
+mask does not remove it.  A value the compiler has not typed may be any
+object, and a character is a small immediate value just as a fixnum is,
+so only the test tells the two apart.  `(bitwise-and x #x1FFFFFFF)` or
+`(bitwise-and (vector-ref masks n) 255)` still tests `x` or the vector
+element on every call.  The cost falls on code that shifts and masks
+bytes in its inner loops, the bundled decoders above all.  Such code
+avoids it by keeping its values where the compiler can see them:
+- **Keep operands typed.** Read bytes with `%mem-u8-ref`.  Keep a
+  working value in a variable bound by `let` or a named `let` whose
+  initial value and every update are typed operations.  A procedure's
+  arguments are not typed, and neither is a variable a closure captures.
+  The body of a `let-values` is a closure, so bind such values with
+  plain `let` or `let*`.
+- **Compute rather than look up.** A value read from a vector is not
+  typed, even under a mask.  A right shift or an xor of typed values is.
+  A small table of 2-bit entries, for instance, can be packed into one
+  integer and read with a right shift and a mask.
+- **Store a byte without a mask.** `%mem-u8-set!` keeps the low eight
+  bits of a fixnum on both targets.  So a value known to be a byte, such
+  as one read by `%mem-u8-ref`, is stored as it is.  Wrapping it in
+  `(bitwise-and v 255)` only adds the test when `v` is not typed.
+- **Check a range once per copy.** A copy that calls a checking
+  procedure for every byte pays the call and its tests per byte.  Check
+  the whole destination range once before the loop, then copy with
+  `%mem-u8-ref` and `%mem-u8-set!` inside it.
 
 **What it used to do.**
 - An operand of 2^29 or more trapped: an uncatchable `illegal cast` on

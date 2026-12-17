@@ -74,7 +74,8 @@
 ;; the level's byteOffset and byteLength are 64-bit at 80 and 88; this
 ;; fixture's values fit in 32 bits, and the high halves are checked
 ;; rather than assumed -- reading them as one number would build a
-;; bignum, and a bitwise operation on one traps in this tree.
+;; bignum, which a bitwise operation answers exactly (since M50) but only
+;; on the generic path.
 (define (u32 at)
   (+ (u8 at) (* 256 (u8 (+ at 1))) (* 65536 (u8 (+ at 2))) (* 16777216 (u8 (+ at 3)))))
 (define (u32-zero? at) (and (= 0 (u8 at)) (= 0 (u8 (+ at 1)))

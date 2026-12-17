@@ -62,9 +62,10 @@
   (u32! (+ BASE 12) jlen)
 ;; The chunk type is written as four BYTES, not as a u32 literal.
   ;; 0x4E4F534A is 1,313,821,514, past this tree's fixnum range, so it
-  ;; is a bignum -- and a bitwise operation on a bignum traps with
-  ;; `illegal cast`.  The first draft of this file did write it as a
-  ;; number and died before reaching a single assertion.
+  ;; is a bignum.  Before M50 a bitwise operation on a bignum trapped
+  ;; with `illegal cast`, and the first draft of this file, which wrote
+  ;; it as a number, died before reaching a single assertion.  The bytes
+  ;; need no bitwise operation at all.
   (str! (+ BASE 16) "JSON")
   (str! (+ BASE 20) JSON))
 

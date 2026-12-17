@@ -42,6 +42,14 @@
 //         leaf, and the leaf tests the low bit (a character is an i31 too,
 //         amendment 4), one i31.get more than the mutant's 8, 14.  Its
 //         nested xor is not a tree, so the row pins the structure.
+//
+// SINCE BATCH M62 the masked leaf tests its operand in one step, as
+// bitwise2's fast path does: br_on_cast tests and casts it, and the one
+// i31 read gives both the low bit and the value.  mix's i31.get is 14,
+// which the mutant's is too, so its row also counts the leaf's slow
+// branch through wasm-walk's maskTests: 1 here, 0 under the mutant, where
+// the and is a generic site.  On the tree before M62 the row reads 15
+// and is red.
 //   bump  ref.i31 7, call 6, the same under the mutant: the control
 //         (i31.get 17, the mutant 16, not pinned).
 import test from 'node:test';
@@ -73,7 +81,9 @@ test('mixb keeps its nested bitwise intermediate raw', () => {
 test('mix, whose operand is a parameter, is on the generic path (structure only)', () => {
     const r = m.inspect('mix'); assert.ok(r && r.clean, 'mix missing');
     assert.equal(r.count(REF_I31), 8, `mix tags ${r.count(REF_I31)} times`);
-    assert.equal(r.count(I31_GET), 15, `mix untags ${r.count(I31_GET)} times`);
+    assert.equal(r.count(I31_GET), 14, `mix untags ${r.count(I31_GET)} times`);
+    const t = m.maskTests('mix'); assert.ok(t && t.clean, 'mix: no mask-path reading');
+    assert.equal(t.count, 1, `mix holds ${t.count} masked leaves with a test`);
 });
 
 test('gate compares in test position without the generic primitive', () => {
