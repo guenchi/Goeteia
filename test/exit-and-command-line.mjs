@@ -184,7 +184,9 @@ await check('a program that does not exit ends with 0, as before',
 // targets: an uncaught raise writes its report to stdout right after what
 // the program wrote ("after unhandled exception: boom"), and the status is
 // the runner's failure status, 1 (Chez says 255).  Cells r2 wanted "after "
-// alone, which a raise ended in silence would also give.
+// alone, which a raise ended in silence would also give.  Since M63 (ledger
+// R107) the report starts a line of its own ("after \nunhandled exception:
+// boom"); the control changes with it, so these rows do not.
 await checkEndsLike('an after thunk that raises during an exit, no handler: the raise ends it',
     '(import (rnrs))\n' +
     '(dynamic-wind (lambda () #f) (lambda () (exit 3))\n' +

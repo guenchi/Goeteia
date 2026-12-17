@@ -37,7 +37,11 @@
   (if r
       (string-append (number->string (gtexref-texture r)) "/"
                      (number->string (gtexref-image r)) "/"
-                     (number->string (gtexref-sampler r)) "/"
+                     ;; a texture may have no sampler (#f), which the
+                     ;; oracle prints as #f; number->string takes numbers
+                     ;; only (ledger R106)
+                     (let ((s (gtexref-sampler r)))
+                       (if s (number->string s) "#f")) "/"
                      (number->string (gtexref-texcoord r)) "/"
                      ;; the factor as millionths, an integer: the printer
                      ;; shows twelve significant digits, so a decimal face

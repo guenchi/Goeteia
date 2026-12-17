@@ -757,6 +757,7 @@ for m in test/macro-toplevel-hygiene.mjs \
          test/records-refusals.mjs \
          test/records-chain-limit.mjs \
          test/conditions-with-no-handler.mjs \
+         test/uncaught-report-on-its-own-line.mjs \
          test/web-libraries-without-eval.mjs \
          test/loader-url-fallback-without-eval.mjs \
          test/glyphs-gradient-numbers.mjs \

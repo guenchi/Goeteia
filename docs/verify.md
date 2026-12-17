@@ -211,6 +211,16 @@ rendered, so a shader that compiles to a black screen still passes:
 a mock's testimony is weak evidence, and when it disagrees with a real
 browser, believe the browser and fix the mock.
 
+Whether a shader compiles is the one thing the recording context cannot
+judge, so the verifier hands every shader pair a page links to Chrome's
+GLSL compiler, through `tools/cdp.mjs`, and a pair the compiler refuses
+fails the page with stage `shaders`. That needs Chrome on the machine.
+Where the compiler cannot be reached, the verdict carries a `shaders`
+entry reading NOT EXERCISED HERE with the reason, and the page is not
+failed for it; `--no-shaders` turns the check off and is announced the
+same way. The published package does not ship `tools/`, so the verifier
+of an installed package always reports this check NOT EXERCISED.
+
 `getContext("2d")` answers a recording 2d context of its own — the
 glyph-atlas path of `(gfx sprite)` runs on it — whose `measureText`
 is deterministic: 8 px per code point. Each canvas keeps one context

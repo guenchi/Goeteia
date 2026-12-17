@@ -372,8 +372,14 @@
             ((string? (car p))
              (loop (cdr p) (if first (car p) (string-append acc "." (car p))) #f))
             (else
+             ;; an index the loader has not checked yet may be any JSON
+             ;; value, and the refusal still has to spell it
              (loop (cdr p)
-                   (string-append acc "[" (number->string (car p)) "]") #f)))))
+                   (string-append acc "["
+                                  (with-output-to-string
+                                    (lambda () (display (car p))))
+                                  "]")
+                   #f)))))
   (define ($jbad what path v) (error 'gltf what ($jpath path) v))
   ;; an object is an alist of string keys (web json); an array a vector
   (define ($j-object? v)

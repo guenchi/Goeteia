@@ -796,10 +796,18 @@
        ((eq? k 'string-in)
         (when (< -1 b) ($port-b! p (+ ($port-b p) 1))))))
     b))
+;; Whether the console's line has ended: #t while nothing has been
+;; written, and after that whether the last console byte was a newline.
+;; Only the console branch below moves it; a string or file port does
+;; not, since the report of a condition no handler took never goes to
+;; one (see $on-console).
+(define $console-line-ended #t)
 (define ($write-byte-port p byte)
   (let ((k ($port-kind p)))
     (cond
-     ((eq? k 'console-out) (%write-byte byte))
+     ((eq? k 'console-out)
+      (set! $console-line-ended (= byte 10))
+      (%write-byte byte))
      ((eq? k 'string-out)
       ($port-a! p (cons (integer->char byte) ($port-a p))))
      ((eq? k 'file-out) (%fwrite ($port-a p) byte))
@@ -2291,6 +2299,8 @@
   (if (zero? n) '() (cons x (make-list (- n 1) x))))
 
 (define (number->string n)
+  (unless (number? n)
+    (assertion-violation 'number->string "not a number" n))
   (with-output-to-string (lambda () (display n))))
 ;; The same face the reader reads, and #f for everything else --
 ;; including a numeral that denotes no number, which the reader refuses
@@ -3750,20 +3760,38 @@
 ;; reported as a warning and the call returns, which for raise counts as
 ;; a handler that returned; anything else is reported and the program
 ;; stops at once, without running the after thunks it is inside.
+;;
+;; The report goes to the console whatever the current output port is,
+;; and starts a line of its own (see $on-console).
 (define ($unhandled obj continuable? first)
   (if (and (condition? obj) (not (serious-condition? obj)))
       (begin
-        (display "warning: ")
-        ($report obj)
-        (newline)
+        ($on-console (lambda ()
+                       (display "warning: ")
+                       ($report obj)
+                       (newline)))
         (unless continuable?
           ($push-frame! #f #f (if (null? first) '() (cdr first)))
           ($non-continuable obj)))
       (begin
-        (display "unhandled exception: ")
-        ($report obj)
-        (newline)
+        ($on-console (lambda ()
+                       (display "unhandled exception: ")
+                       ($report obj)
+                       (newline)))
         (%abort))))
+
+;; Writes a report to the console, on a line of its own, and puts the
+;; current output port back.  Inside with-output-to-string the report
+;; would otherwise go into the string and be lost with it; after output
+;; that did not end its line it would join that line, where every host
+;; reader, which looks for the report at a line's start, misses it.
+;; The port is put back for the warning, whose call returns.
+(define ($on-console thunk)
+  (let ((old $cop))
+    (set! $cop $console-out)
+    (unless $console-line-ended (newline))
+    (thunk)
+    (set! $cop old)))
 
 ;; who: message irritant ... for a condition with a message, else the
 ;; object written, as any record is (#<NAME>), and a compound condition
@@ -3985,12 +4013,14 @@
   (if $raise-standard
       ($raise-standard kind who message irritants)
       (begin
-        (display "unhandled exception: ")
-        (display who)
-        (display ": ")
-        (display message)
-        (for-each (lambda (x) (display " ") (write x)) irritants)
-        (newline)
+        ($on-console
+         (lambda ()
+           (display "unhandled exception: ")
+           (display who)
+           (display ": ")
+           (display message)
+           (for-each (lambda (x) (display " ") (write x)) irritants)
+           (newline)))
         (%abort))))
 
 (define (error who message . irritants)
