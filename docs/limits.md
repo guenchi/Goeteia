@@ -583,6 +583,52 @@ a deliberate divergence from its oracle, and the list of them lives in
 the generator so that regenerating the fixture cannot quietly restore
 Chez's answer.
 
+## Writing a number in a radix
+
+`(number->string z radix)` takes a radix of 2, 8, 10 or 16, an exact
+integer (since ledger R113). Anything else, an inexact `16.0` among
+them, is refused with `&assertion`, who `number->string`, the radix as
+the irritant; a `z` that is not a number is refused first, as with one
+argument. Digits ten to fifteen are written in upper case, `A` to `F`,
+on both targets.
+
+- **Exact numbers** are their digits in the radix, with `-` for a
+  negative and `n/d` in lowest terms, so 255 in radix 16 is `FF` and -255/16 is
+  `-FF/10`.
+- **Inexact reals in radix 10** are written as with one argument.
+- **Inexact reals in radix 2, 8 or 16** are `#i` followed by the digits
+  of the exact value: 1.5 in radix 2 is `#i11/10`, 0.1 in radix 16 is
+  `#iCCCCCCCCCCCCD/80000000000000`, and -0.0 is `#i-0`. R6RS has a
+  decimal point and an exponent in radix ten only, so there is no
+  `1.1` for 1.5 in radix 2; and every finite double is a dyadic
+  rational, so this text always reads back as the same double.
+  `+inf.0`, `-inf.0` and `+nan.0` are spelled as in radix ten.
+- **This differs from Chez on purpose.** Chez writes its own extension,
+  `1.1` for 1.5 in radix 2. The reader here takes that spelling too
+  (the section above), but the writer stays within R6RS.
+- **Complex numbers** are the real part, the imaginary part and `i`,
+  with a `+` before the imaginary part only when its own text has no
+  sign. An inexact one written in radix 2, 8 or 16 gets one `#i` in
+  front, and none on its parts, when some part is written in digits:
+  `#i11/10-0i`, while `+inf.0+nan.0i` has no digits and no prefix. The
+  sign rule holds in radix ten as well, for `display` and `write` too:
+  `1.5-0.0i` and `+inf.0+nan.0i`, where `1.5+-0.0i` and
+  `+inf.0++nan.0i` were printed before (ledger R116).
+- **A third argument, the precision, is refused** with
+  `&implementation-restriction`, who `number->string`, the precision as
+  the irritant, once the number and the radix have been checked. What
+  R6RS's least precision is depends on how a reader treats a mantissa
+  width, a question not taken up yet.
+- **Reading back.** The reader reads the finite real forms back:
+  `#b#i11/10` is 1.5. It does not yet read a prefixed infinity or NaN
+  (`#b+inf.0`) or any prefixed complex number (ledger R115), so those
+  texts are written correctly but cannot yet be read here with the
+  radix prefix in front.
+
+A call with one argument compiles to exactly the code it did before:
+the compiler sends a call written with two or three arguments, and
+`number->string` used as a value, to separate prelude procedures.
+
 ## Bitwise operations and big operands
 
 `bitwise-and`, `bitwise-ior`, `bitwise-xor`,

@@ -701,6 +701,16 @@
 ;; A direct call with fewer than two, or a not with other than one, is
 ;; refused here, as a wrong count for a primitive is.
 ;;
+;; number->string is sent the same way, by its operand count (ledger
+;; R113; $count-dispatch below).  R6RS gives it an optional radix and an
+;; optional precision, and the prelude's number->string takes one
+;; argument.  A direct call with two operands goes to
+;; $number->string/radix, one with three to $number->string/precision,
+;; and a reference as a value to $number->string/any, which takes any
+;; count.  A call with one operand is left as written and compiles to
+;; the same bytes it always did; so is a call with any other count,
+;; which is refused as a wrong argument count, as before.
+;;
 ;; Only the binding (rnrs) exports is meant: a name is looked up in the
 ;; import table, so a local binding of the spelling, a program that
 ;; excludes it and defines its own, or the prelude (which expands
@@ -715,6 +725,13 @@
     (string>=? . $nary-string>=?)
     (fl=? . $nary-fl=?) (fl<? . $nary-fl<?) (fl>? . $nary-fl>?)
     (fl<=? . $nary-fl<=?) (fl>=? . $nary-fl>=?)))
+
+;; The procedures sent by operand count: each entry is the origin name
+;; and its companions, by count, or by `value' for a reference.
+(define $count-dispatch
+  '((number->string (2 . $number->string/radix)
+                    (3 . $number->string/precision)
+                    (value . $number->string/any))))
 
 ;; Each n-ary comparison's two-argument companion in the prelude: as a
 ;; value the comparison is a closure with two entries, the companion for
@@ -744,6 +761,13 @@
          (eq? (entry-kind e) 'variable)
          (assq (entry-origin e) $nary-comparisons))))
 
+;; the $count-dispatch entry when x names one of them, else #f
+(define (count-dispatch-of x)
+  (let ((e (imported-entry x)))
+    (and e
+         (eq? (entry-kind e) 'variable)
+         (assq (entry-origin e) $count-dispatch))))
+
 (define (names-not? x)
   (let ((e (imported-entry x)))
     (and e
@@ -751,8 +775,10 @@
          (eq? (entry-origin e) 'not))))
 
 (define (builtin-value-ref x)
-  (let ((c (nary-comparison-of x)))
+  (let ((c (nary-comparison-of x))
+        (d (count-dispatch-of x)))
     (cond (c (cdr c))
+          (d (cdr (assq 'value (cdr d))))
           ((names-not? x) '$not)
           (else x))))
 
@@ -832,10 +858,14 @@
 ;; the origin's spelling a second time read it through the alias table
 ;; again, so a swap of two keywords could not be written.
 (define (xpand-core-form e)
-  (let ((c (nary-comparison-of (car e))))
-    (if c
-        (xpand-comparison-call c e)
-        (xpand-tagged (resolve-tag (car e)) e))))
+  (let* ((c (nary-comparison-of (car e)))
+         (d (and (not c) (count-dispatch-of (car e))))
+         (n (and d (operand-count e)))
+         (to (and n (assv n (cdr d)))))
+    (cond
+     (c (xpand-comparison-call c e))
+     (to (cons (cdr to) (xpand* (cdr e))))
+     (else (xpand-tagged (resolve-tag (car e)) e)))))
 
 ;; A keyword written under an alias: its origin is what is emitted.
 (define (keyword-alias? h)

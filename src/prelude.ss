@@ -93,10 +93,27 @@
     (%display-number (%ratio-num n))
     ($wb 47)
     (%display-number (%ratio-den n)))
+   ;; the imaginary part gets a "+" only when its own text has no sign
+   ;; (ledger R116): -0.0, the infinities and NaN spell theirs, so a
+   ;; second one made "1.5+-0.0i" and "+inf.0++nan.0i".
+   ;;
+   ;; The test is $signed-text?'s, below, written out here rather than
+   ;; called or put in a macro.  A call would add a function to every
+   ;; program that writes a number, and a new function renumbers every
+   ;; one after it.  A prelude macro's template resolves in the
+   ;; program's scope (ledger R118), so a program that defines its own <
+   ;; would capture the template's <; a head written here is the
+   ;; prelude's.  A change to one copy is a change to the other.
    ((%complex? n)
     (%display-number (%cx-re n))
     (let ((im (%cx-im n)))
-      (unless (or (< im 0) (and (flonum? im) (fl<? im (fixnum->flonum 0))))
+      (unless (if (flonum? im)
+                  (let ((zero (fixnum->flonum 0)))
+                    (or (not (fl=? (fl- im im) zero))
+                        (fl<? im zero)
+                        (and (fl=? im zero)
+                             (fl<? (fl/ (fixnum->flonum 1) im) zero))))
+                  (< im 0))
         ($wb 43))
       (%display-number im))
     ($wb 105))
@@ -2302,6 +2319,102 @@
   (unless (number? n)
     (assertion-violation 'number->string "not a number" n))
   (with-output-to-string (lambda () (display n))))
+
+;; ---- number->string with a radix and a precision (ledger R113) ----
+;;
+;; R6RS gives number->string an optional radix and an optional
+;; precision.  The procedure above keeps its one parameter, so a call
+;; with one argument compiles as it always did; the expander sends a
+;; call written with two arguments to $number->string/radix, one with
+;; three to $number->string/precision, and number->string used as a
+;; value to $number->string/any (the comment above $nary-comparisons in
+;; src/compiler.ss).  The checks and the writing are here, once, in the
+;; order number, radix, precision.
+;;
+;; In radix 10 the text is the one-argument text.  In radix 2, 8 or 16:
+;;   - an exact integer or ratio is its digits, upper case, "-" for a
+;;     negative and n/d in lowest terms;
+;;   - a finite inexact real is "#i" and the digits of its exact value,
+;;     with -0.0 as "#i-0".  R6RS has a decimal point and an exponent
+;;     in radix 10 only, and every finite double is a dyadic rational,
+;;     so this text always reads back;
+;;   - +inf.0, -inf.0 and +nan.0 are spelled as in radix 10;
+;;   - a complex number is its parts with the parts' own prefixes
+;;     dropped, and one "#i" in front when it is inexact and some part
+;;     is written in digits.
+(define ($number->string-check n r)
+  (unless (number? n)
+    (assertion-violation 'number->string "not a number" n))
+  (unless (and (fixnum? r) (or (= r 2) (= r 8) (= r 10) (= r 16)))
+    (assertion-violation 'number->string "the radix must be 2, 8, 10 or 16"
+                         r)))
+(define ($number->string/radix n r)
+  ($number->string-check n r)
+  (if (= r 10) (number->string n) ($radix-text n r)))
+;; R6RS's least precision depends on how a reader treats a mantissa
+;; width, which is a question of its own; until it is answered the
+;; argument is refused, after the number and the radix are checked
+(define ($number->string/precision n r p)
+  ($number->string-check n r)
+  ($restriction-error 'number->string "a precision is not supported" p))
+(define ($number->string/any n . more)
+  (cond
+   ((null? more) (number->string n))
+   ((null? (cdr more)) ($number->string/radix n (car more)))
+   ((null? (cddr more)) ($number->string/precision n (car more) (cadr more)))
+   (else (assertion-violation 'number->string
+                              "takes one, two or three arguments"
+                              (+ 1 (length more))))))
+(define ($in-digits? x) (or (not (flonum? x)) ($fl-finite? x)))
+;; Whether a real's own text begins with a sign: a negative, -0.0, an
+;; infinity or a NaN.  -0.0 compares equal to 0.0, so a zero is asked
+;; by division, as $display-flonum* asks it.  %display-number writes
+;; the same test out in place, and its comment says why; a change to
+;; one copy is a change to the other.  Only the radix writer calls this
+;; procedure, so a program that writes no radix text does not keep it.
+(define ($signed-text? x)
+  (if (flonum? x)
+      (let ((zero (fixnum->flonum 0)))
+        (or (not (fl=? (fl- x x) zero))
+            (fl<? x zero)
+            (and (fl=? x zero)
+                 (fl<? (fl/ (fixnum->flonum 1) x) zero))))
+      (< x 0)))
+(define ($radix-text n r)
+  (if (%complex? n)
+      (let* ((re (%cx-re n))
+             (im (%cx-im n))
+             (body (string-append ($radix-part re r)
+                                  (if ($signed-text? im) "" "+")
+                                  ($radix-part im r)
+                                  "i")))
+        (if (and (or (flonum? re) (flonum? im))
+                 (or ($in-digits? re) ($in-digits? im)))
+            (string-append "#i" body)
+            body))
+      (let ((t ($radix-part n r)))
+        (if (and (flonum? n) ($fl-finite? n)) (string-append "#i" t) t))))
+;; a real's text in radix r with no prefix
+(define ($radix-part x r)
+  (cond
+   ((not ($in-digits? x)) (number->string x))
+   ((flonum? x)
+    (if (and ($signed-text? x) (fl=? x (fixnum->flonum 0)))
+        "-0"
+        ($radix-part (exact x) r)))
+   ((%ratio? x)
+    (string-append ($radix-integer (%ratio-num x) r) "/"
+                   ($radix-integer (%ratio-den x) r)))
+   (else ($radix-integer x r))))
+;; the digits are written here on both targets, so the case is the same
+;; on both: the js host's own integer printing is lower case
+(define ($radix-integer k r)
+  (if (< k 0)
+      (string-append "-" ($radix-integer (- 0 k) r))
+      (let loop ((k k) (acc '()))
+        (let ((acc (cons (string-ref "0123456789ABCDEF" (remainder k r)) acc))
+              (q (quotient k r)))
+          (if (zero? q) (list->string acc) (loop q acc))))))
 ;; The same face the reader reads, and #f for everything else --
 ;; including a numeral that denotes no number, which the reader refuses
 ;; and this answers #f for, as R6RS requires and as the reference does.
