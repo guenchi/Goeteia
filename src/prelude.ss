@@ -1004,17 +1004,13 @@
      ;; a\x23;b arrives through the escape branch, so neither reaches
      ;; this test.
      ((= b 35) (cons esc (reverse acc)))
-     ((= b 124)                                    ; | ... |
+     ;; A bar opens a |...| segment, except where it is a number's mantissa
+     ;; width (%read-bar-or-width)
+     ((= b 124)
       (%next-byte)
-      (let bar ((acc acc))
-        (let ((c (%next-byte)))
-          (cond
-           ((< c 0)
-            ($lexical-error 'read
-                    (string-append "a |...| symbol reaches end of input at "
-                                   (%at-line $reader-line $reader-column))))
-           ((= c 124) (%read-atom acc #t))
-           (else (bar (cons c acc)))))))
+      (if (or esc (null? acc) (not (%number-start? (car (reverse acc)))))
+          (%read-bar acc)
+          (%read-bar-or-width acc)))
      ((= b 92)                                     ; backslash
       (%next-byte)
       (let ((c (%next-byte)))
@@ -1029,6 +1025,54 @@
                                    " at "
                                    (%at-line $reader-line $reader-column))))))
      (else (%next-byte) (%read-atom (cons b acc) esc)))))
+
+;; The rest of a |...| segment, after its opening bar.
+(define (%read-bar acc)
+  (let ((c (%next-byte)))
+    (cond
+     ((< c 0)
+      ($lexical-error 'read
+              (string-append "a |...| symbol reaches end of input at "
+                             (%at-line $reader-line $reader-column))))
+     ((= c 124) (%read-atom acc #t))
+     (else (%read-bar (cons c acc))))))
+
+;; A bar in a token that began like a number: a digit, a sign or a dot.
+;;
+;; R6RS has no |...| symbols, so a token its grammar makes a number is a
+;; number: 1.5|53, 1+1.5|53i, 1.5|53+2|53i (ledger R121).  So the bytes
+;; after the bar are read up to what ends a token -- a delimiter, `#` or
+;; `\` -- and if the whole token is then a number, or a number past one
+;; of the limits (which %finish-atom refuses by name), that is the token.
+;; Otherwise those bytes are replayed exactly as the bar arm reads them:
+;; inside the segment every byte is content, a bar closes or reopens it,
+;; and outside it the bytes are plain.  None of them is a delimiter, `#`
+;; or `\`, so nothing needs pushing back, and every such token reads as
+;; it did: 1.5|53|53 is the symbol 1.55353, 1|x| the symbol 1x.
+;;
+;; The tokens whose reading changes are those whose bytes up to the
+;; first delimiter, read plainly, form a number: "1.5|53 foo|" was the
+;; symbol "1.553 foo" and is now 1.5 followed by an unclosed bar.
+(define (%number-start? b)
+  (or (%sign-byte? b) (= b 46) (and (< 47 b) (< b 58))))
+(define (%read-bar-or-width acc)
+  (let scan ((tail '()))
+    (let ((b (%peek-byte)))
+      (if (or (%delimiter? b) (= b 35) (= b 92))
+          (let* ((token (reverse (append tail (cons 124 acc))))
+                 (r (and (%delimiter? b) (%parse-number token 10))))
+            (if (and r (or (not (pair? r))
+                           (eq? (car r) 'exponent-limit)
+                           (eq? (car r) 'width-limit)))
+                (cons #f token)
+                (%replay-bar (reverse tail) acc)))
+          (begin (%next-byte) (scan (cons b tail)))))))
+(define (%replay-bar bs acc)
+  (let loop ((bs bs) (acc acc) (open? #t))
+    (cond
+     ((null? bs) (if open? (%read-bar acc) (%read-atom acc #t)))
+     ((= (car bs) 124) (loop (cdr bs) acc (not open?)))
+     (else (loop (cdr bs) (cons (car bs) acc) open?)))))
 
 (define (%delimiter? b)
   (or (< b 0) (= b 32) (= b 10) (= b 9) (= b 13)
@@ -1110,6 +1154,7 @@
        ;; the same reason.
        ((eq? (car r) 'denominator-zero) (%denominator-zero-error))
        ((eq? (car r) 'exponent-limit) (%exponent-limit-error))
+       ((eq? (car r) 'width-limit) (%width-limit-error))
        (else (string->symbol (%bytes->string bs))))))))
 
 ;; the two sign bytes, - and +
@@ -1129,7 +1174,13 @@
 ;;   - a real, or a complex number: real+imag i, real-imag i, +imag i or
 ;;     -imag i, where either part may be +inf.0, -inf.0 or +nan.0, and
 ;;     an imaginary part of one may be written as its sign alone (+i,
-;;     1-i).
+;;     1-i);
+;;   - a decimal in either part may carry a mantissa width, |p, read as
+;;     Chez reads it (ledger R121, %parse-part).
+;;
+;; An inexact text past the exponent limit whose magnitude is surely
+;; outside a double's range is +-inf.0 or +-0.0 without exact
+;; arithmetic (ledger R122, %beyond-limit).
 ;;
 ;; It never raises.  The answer is the number, or a FAILURE: a list
 ;; whose first element names what was found.  What a failure means is
@@ -1140,7 +1191,9 @@
 ;;   (prefix-twice "radix") or (prefix-twice "exactness")
 ;;   (unknown-prefix <byte>)
 ;;   (denominator-zero)            a ratio n/0, in either part
-;;   (exponent-limit)              past $max-scale
+;;   (exponent-limit)              past $max-scale, and not answered
+;;                                 by %beyond-limit
+;;   (width-limit)                 a mantissa width past $max-scale
 ;;   (exact-non-finite)            #e on an infinity or a NaN
 ;;   (not-a-number <body> <radix>) the body as it stood after the
 ;;                                 prefixes, for %bad-prefixed
@@ -1229,12 +1282,152 @@
   (let ((special (%special-number bs)))
     (if special
         (if (eq? exactness 'exact) (list 'exact-non-finite) special)
-        (let ((r (%body->number bs radix)))
+        (let* ((wd (%split-width bs))
+               (p (and wd (cdr wd)))
+               (r (and wd (%body->number (car wd) radix))))
           (cond
+           ((not r) (list 'not-a-number bs radix))
            ((eq? r %denominator-zero) (list 'denominator-zero))
-           ((eq? r %exponent-limit) (list 'exponent-limit))
-           (r (%apply-exactness r exactness))
-           (else (list 'not-a-number bs radix)))))))
+           ((eq? p 'too-wide) (list 'width-limit))
+           ((eq? r %exponent-limit) (%beyond-limit (car wd) radix exactness))
+           ;; a width makes the number inexact unless #e says otherwise,
+           ;; and rounds the exact value to p bits under either
+           (p (%apply-exactness
+               (list (%round-to-bits (car r) p) (cadr r) (caddr r))
+               (or exactness 'inexact)))
+           (else (%apply-exactness r exactness)))))))
+
+;; ---- the mantissa width (ledger R121) ----------------------------
+;;
+;; R6RS lets a decimal carry a width, |p: 1.5|53, 1|53, 1e3|53.  It is
+;; read after any decimal this reader takes, in every radix the decimal
+;; point extension covers (#x1.8|11), and in either part of a complex
+;; number; never after a ratio, and never empty.  p is decimal digits.
+;;
+;; The value is Chez's, because stage0 reads source with Chez's reader
+;; and the two compilers must build the same program from a literal:
+;; the exact value rounded to p significant bits, ties to even, and
+;; THEN that value converted as any exact number is.  So there are two
+;; roundings where the p-bit value is not itself a double -- a
+;; subnormal ("7.36e-324|2" is 1e-323), or p above 53 (only p = 53
+;; gives the nearest double).  #e keeps the width: "#e0.1|24" is the
+;; exact 24-bit value.  p = 0 is 0.
+;;
+;; The rounding scales by 2^(p-1-k), so p is bounded as the exponent
+;; is: a width past $max-scale is the failure (width-limit).  Chez has
+;; no bound.
+
+;; (body . p), (body . #f) when there is no width, (body . too-wide)
+;; past the bound, or #f: an empty width, a non-digit in it, a width
+;; after nothing or after a ratio
+(define (%split-width bs)
+  (let loop ((pre '()) (rest bs))
+    (cond
+     ((null? rest) (cons bs #f))
+     ((= (car rest) 124)
+      (and (pair? pre) (pair? (cdr rest)) (%all-decimal-digits? (cdr rest))
+           (not (memv 47 pre))
+           (cons (reverse pre) (%width-value (cdr rest)))))
+     (else (loop (cons (car rest) pre) (cdr rest))))))
+(define (%all-decimal-digits? bs)
+  (or (null? bs)
+      (and (%digit-val (car bs) 10) (%all-decimal-digits? (cdr bs)))))
+;; the width's value, or too-wide; its leading zeros say nothing, and
+;; six digits after them are past the bound already
+(define (%width-value bs)
+  (let ((ds (let skip ((bs bs))
+              (if (and (pair? bs) (pair? (cdr bs)) (= (car bs) 48))
+                  (skip (cdr bs))
+                  bs))))
+    (if (< 5 (length ds))
+        'too-wide
+        (let ((p (let loop ((ds ds) (v 0))
+                   (if (null? ds)
+                       v
+                       (loop (cdr ds) (+ (* v 10) (- (car ds) 48)))))))
+          (if (< $max-scale p) 'too-wide p)))))
+
+;; An exact non-negative rational rounded to p significant bits, ties
+;; to even.  k is the place of the leading bit: 2^k <= x < 2^(k+1).
+(define (%round-to-bits x p)
+  (if (or (= x 0) (= p 0))
+      0
+      (let* ((n (numerator x)) (d (denominator x))
+             (k0 (- ($int-bitlen n) ($int-bitlen d)))
+             (k (if (< (if (< k0 0) (* n (%expt-int 2 (- 0 k0))) n)
+                       (if (< k0 0) d (* d (%expt-int 2 k0))))
+                    (- k0 1)
+                    k0))
+             (sh (- p 1 k))
+             (y (if (< sh 0)
+                    (/ x (%expt-int 2 (- 0 sh)))
+                    (* x (%expt-int 2 sh))))
+             (yn (numerator y)) (yd (denominator y))
+             (q (quotient yn yd)) (rem (- yn (* q yd)))
+             (r (cond ((< (* 2 rem) yd) q)
+                      ((< yd (* 2 rem)) (+ q 1))
+                      ((even? q) q)
+                      (else (+ q 1)))))
+        (if (< sh 0) (* r (%expt-int 2 (- 0 sh))) (/ r (%expt-int 2 sh))))))
+
+;; ---- past the exponent limit (ledger R122) -----------------------
+;;
+;; %body->number refuses a scale past $max-scale before it builds the
+;; power.  For an inexact answer the power is not needed when the
+;; magnitude is surely outside a double's range, so this reads the
+;; bytes again for the place m of the leading nonzero digit (r^m <=
+;; magnitude < r^(m+1)) and answers:
+;;   - +-inf.0 when r^m >= 2^1024: m >= 309 in radix 10, 1024 in 2,
+;;     342 in 8, 256 in 16;
+;;   - +-0.0 when r^(m+1) <= 2^-1075, half the least subnormal, since
+;;     a tie rounds to even, which is 0: m <= -325, -1076, -360, -270;
+;;   - +-0.0 when every digit is 0, and exact 0 under #e.
+;; Anything else stays the failure: #e on a nonzero magnitude, and a
+;; magnitude inside the range whose scale is still past the limit (a
+;; mantissa thousands of digits long).  Within the limit the exact path
+;; already answers, so the two cannot disagree.  A width does not
+;; matter here, as in Chez.
+(define (%leading-zeros bs)
+  (let loop ((bs bs) (n 0))
+    (if (and (pair? bs) (= (car bs) 48)) (loop (cdr bs) (+ n 1)) n)))
+(define (%beyond-limit bs radix exactness)
+  (let* ((neg (= (car bs) 45))
+         (bs (if (%sign-byte? (car bs)) (cdr bs) bs))
+         (ip (%digits-of bs radix))
+         (int-v (car ip)) (int-n (cadr ip)) (rest (caddr ip))
+         (dotted (and (pair? rest) (= (car rest) 46)))
+         (fbs (if dotted (cdr rest) '()))
+         (fp (if dotted (%digits-of fbs radix) (list 0 0 rest)))
+         (e0 (%exponent-of (caddr fp) radix))
+         (e (if (eq? e0 'none) 0 e0))
+         (m (cond ((not (= int-v 0)) (+ e (- int-n (%leading-zeros bs) 1)))
+                  ((not (= (car fp) 0)) (- e (+ (%leading-zeros fbs) 1)))
+                  (else #f))))
+    (cond
+     ((and (not m) (eq? exactness 'exact)) 0)
+     ((not m) (%signed-flonum #f neg))
+     ((eq? exactness 'exact) (list 'exponent-limit))
+     ((<= (cond ((= radix 2) 1024) ((= radix 8) 342)
+                ((= radix 16) 256) (else 309))
+          m)
+      (%signed-flonum #t neg))
+     ((<= m (cond ((= radix 2) -1076) ((= radix 8) -360)
+                  ((= radix 16) -270) (else -325)))
+      (%signed-flonum #f neg))
+     (else (list 'exponent-limit)))))
+;; +-inf.0 or +-0.0
+(define (%signed-flonum infinite? neg)
+  (let ((zero (fixnum->flonum 0)) (sign (fixnum->flonum (if neg -1 1))))
+    (if infinite? (fl/ sign zero) (fl* sign zero))))
+
+;; The reader's answer to a width past the bound, worded as the
+;; exponent limit's is
+(define (%width-limit-error)
+  ($lexical-error 'read
+          (string-append
+           "mantissa width out of range -- at most "
+           (number->string $max-scale) " at "
+           (%at-line $reader-line $reader-column))))
 
 ;; The decimal face is ONE procedure that both recognises and builds.
 ;; It used to be a scanner and a parser walking the same bytes by
@@ -1443,6 +1636,7 @@
                              (%at-line $reader-line $reader-column))))
      ((eq? (car r) 'denominator-zero) (%denominator-zero-error))
      ((eq? (car r) 'exponent-limit) (%exponent-limit-error))
+     ((eq? (car r) 'width-limit) (%width-limit-error))
      ;; R6RS gives #e on an infinity or a NaN no value, and Chez's
      ;; string->number answers #f for it; the reader refuses it as a
      ;; restriction rather than a malformed token, since the text is
@@ -2448,6 +2642,12 @@
      ((eq? (car n) 'exponent-limit)
       ($restriction-error 'string->number
                           (string-append "exponent out of range -- at most 10^"
+                                         (number->string $max-scale))
+                          s))
+     ((eq? (car n) 'width-limit)
+      ($restriction-error 'string->number
+                          (string-append "mantissa width out of range"
+                                         " -- at most "
                                          (number->string $max-scale))
                           s))
      (else #f))))

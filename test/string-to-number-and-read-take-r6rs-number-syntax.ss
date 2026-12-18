@@ -16,9 +16,13 @@
 ;;
 ;; Every expected answer is Chez 10.1.0's (cells-r1/derive.out in the M66 archive), written as the number's text and
 ;; its exactness, except where the ruling departs from Chez: radix 3 and 36 are refused (Chez takes 2-36), and read
-;; refuses "1/0" with a lexical error (Chez: &implementation-restriction); and a decimal beyond the exponent limit
-;; (10^10000) is refused by string->number with &implementation-restriction, the text as the first irritant, and by
-;; read with a lexical error as before (Chez: +inf.0, 0.0, or the exact integer).
+;; refuses "1/0" with a lexical error (Chez: &implementation-restriction); and an exact decimal beyond the exponent
+;; limit (10^10000) is refused by string->number with &implementation-restriction, the text as the first irritant
+;; (Chez: the exact integer).
+;;
+;; M67 (ledger R122) revised the three rows on an inexact decimal beyond the limit, which M66 refused: they now want
+;; Chez's +inf.0 and 0.0, from read and from string->number alike (archive/goeteia-m67-2026-12-18.md). The M67 cell,
+;; test/string-to-number-reads-mantissa-widths-and-far-exponents.ss, holds the rest of that path.
 ;; The texts are goeteia's own number->string texts, which equal Chez's for every value here
 ;; (probes/master-p1.out and master-p3.out).
 ;;
@@ -28,6 +32,8 @@
 ;; non-finite part in a complex number and no exponent sign in an imaginary part, and takes no radix (the rows that
 ;; pass a radix go through apply, so each fails alone with a wrong number of arguments); read refuses prefixed
 ;; complex numbers and prefixed infinities with a lexical error and makes the decimal ones symbols.
+;; ON M66'S TREE (0f6f68a) the three rows M67 revised fail, read with a lexical error and string->number with
+;; &implementation-restriction, and every other row passes.
 (import (rnrs))
 
 (define fails '())
@@ -389,15 +395,15 @@
 (want "CONTROL read: in hex s is an exponent marker"
       (rd "#x1s2")
       "256.0 inexact")
-(want "CONTROL read: an exponent beyond the limit, as before"
+(want "read: an exponent beyond the limit is +inf.0, since M67"
       (rd "1e99999")
-      '(raised lexical))
-(want "s2n: an exponent beyond the limit is refused"
+      "+inf.0 inexact")
+(want "s2n: an exponent beyond the limit is +inf.0, since M67"
       (s1 "1e99999")
-      (list 'raised 'restriction 'string->number "1e99999"))
-(want "s2n: a small exponent beyond the limit is refused"
+      "+inf.0 inexact")
+(want "s2n: a small exponent beyond the limit is 0.0, since M67"
       (s1 "1e-99999")
-      (list 'raised 'restriction 'string->number "1e-99999"))
+      "0.0 inexact")
 (want "s2n: an exact exponent beyond the limit is refused"
       (s1 "#e1e99999")
       (list 'raised 'restriction 'string->number "#e1e99999"))

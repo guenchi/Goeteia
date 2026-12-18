@@ -624,19 +624,65 @@ rectangular forms, with the extension in the section above.
   error that names the offending character and the radix, and refuses a
   zero denominator (`1/0`, `1/0+2i`) with a lexical error, as before.
   `string->number` answers `#f` for a zero denominator.
+- **The mantissa width** (since ledger R121). A decimal may carry a
+  width, `|p` in decimal digits: `1.5|53`, `1|53`, `1e3|53`, `#x1.8|11`,
+  and in either part of a complex number, `1+1.5|53i` and `1.5|53+2|53i`.
+  It may follow any decimal this reader takes, in any radix, but not a
+  ratio (`1/2|53`), and it may not be empty (`1.5|`); those are not
+  numbers. A width makes the number inexact unless `#e` says otherwise.
+  - **The value is Chez's.** The exact value is rounded to p significant
+    bits, ties to even, and that value is then converted to a double as
+    any exact number is: `0.1|24` is 0.10000000149011612, `1.5|1` is
+    2.0, and `1.5|0` is 0.0. R6RS asks for a p-bit significand where
+    practical. Where the p-bit value is not itself a double, that makes
+    two roundings, as in Chez: `7.36e-324|2` is 1e-323, and for p above
+    53 the result can differ from the nearest double (only p = 53 is
+    the nearest double). Chez is followed because stage0 reads source
+    with Chez's reader, and a literal must compile to the same program
+    on both hosts.
+  - **`#e` keeps the width**, as in Chez: `#e0.1|24` is
+    13421773/134217728, `#e1.5|0` is 0, and `#e1.5|53` is 3/2.
+  - **A width above 10000 is refused**, as the exponent limit is and
+    for the same reason (the rounding scales by 2^p): a lexical error
+    from `read`, and `&implementation-restriction` from
+    `string->number`, the text as the irritant. Chez has no bound, so
+    `0.1|10001` is 0.1 there.
+  - **The reader** reads a width wherever the whole token is a number:
+    on a `|` in a token that began like a number, it reads on to a
+    delimiter, and keeps the `|...|` meaning for every token that is not
+    a number. `1.5|53|53` stays the symbol `1.55353`, `1|x|` the symbol
+    `1x`, and `1.5|5x` a lexical error. R6RS has no `|...|` symbols, so
+    a token its grammar makes a number is a number. That changes what
+    a few tokens read as: `1.5|53 foo|` was the symbol `1.553 foo`, and
+    is now 1.5 followed by an unclosed bar.
+  - The printer writes no width. Chez writes one for a subnormal
+    (`5e-324|1`).
 - **The exponent limit.** A numeral whose exponent would scale it past
   10^10000, either way, is not built: the exact arithmetic it needs
-  grows with the exponent the text chooses. `read` refuses it with a
-  lexical error, as before. `string->number` refuses it with
-  `&implementation-restriction`, who `string->number`, the text as the
-  irritant; the text is a number, so `#f` would be wrong. Chez answers
-  +inf.0 for `1e99999`, 0.0 for `1e-99999` and the exact integer for
-  `#e1e99999` (ledger R122).
+  grows with the exponent the text chooses. Since ledger R122:
+  - **An inexact text past the limit whose magnitude is surely outside
+    a double's range** is answered from the place of its leading
+    nonzero digit, without that arithmetic: `1e99999` is +inf.0,
+    `-1e-99999` is -0.0, and `0e99999` is 0.0, as in Chez. In radix ten
+    that is a leading digit at 10^309 or above (+inf.0), or at
+    10^-325 or below (0.0); radix 2, 8 and 16 have their own bounds.
+    Within the limit the exact path answers, and gives the same values.
+  - **`#e` on all-zero digits** is exact 0 at any exponent: `#e0e99999`
+    is 0.
+  - **What stays refused:** `#e` on a nonzero text past the limit
+    (`#e1e99999`; Chez builds the integer), and an inexact text past the
+    limit whose magnitude is inside the double range, which takes a
+    mantissa thousands of digits long. `read` refuses them with a
+    lexical error, and `string->number` with
+    `&implementation-restriction`, who `string->number`, the text as
+    the irritant.
+  - **One divergence from Chez is accepted** (ledger R127). Chez's own
+    shortcut for huge exponents ignores the width from somewhere
+    between 1e2000 and 1e2999, so `1e2999|0` is +inf.0 there; here a
+    width of 0 gives 0.0 up to the limit. Only a width of 0 is
+    affected, and only for exponents from about 2999 to 10000.
 - **Not read yet.** Polar notation, `1@2` (ledger R120): `string->number`
-  answers `#f` and `read` makes it a symbol. The mantissa width,
-  `1.5|53` (ledger R121): `string->number` answers `#f`, and `read`
-  takes the `|` as the start of a `|...|` symbol and refuses the
-  unterminated text with a lexical error.
+  answers `#f` and `read` makes it a symbol.
 
 A call of `string->number` with one argument compiles to exactly the
 code it did before: the compiler sends a call written with two
