@@ -728,10 +728,17 @@
 
 ;; The procedures sent by operand count: each entry is the origin name
 ;; and its companions, by count, or by `value' for a reference.
+;; string->number is sent as number->string is (ledger R115): R6RS gives
+;; it an optional radix, so a direct call with two operands goes to
+;; $string->number/radix and a reference as a value to
+;; $string->number/any; a call with one operand, or with three or more,
+;; is left as written.
 (define $count-dispatch
   '((number->string (2 . $number->string/radix)
                     (3 . $number->string/precision)
-                    (value . $number->string/any))))
+                    (value . $number->string/any))
+    (string->number (2 . $string->number/radix)
+                    (value . $string->number/any))))
 
 ;; Each n-ary comparison's two-argument companion in the prelude: as a
 ;; value the comparison is a closure with two entries, the companion for

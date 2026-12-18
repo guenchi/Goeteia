@@ -332,7 +332,7 @@
 (define ($shorter-spelling dec ds k mag)
   (let ((exp-form ($exponent-form ds k)))
     (if (and (> (string-length dec) $fl-max-decimal)
-             (fl=? (string->number exp-form) mag))
+             (fl=? ($decimal-text->flonum exp-form) mag))
         exp-form
         dec)))
 
@@ -353,6 +353,13 @@
 (define ($round-quotient a b)
   (quotient (+ (* 2 a) b) (* 2 b)))
 
+;; The printer's own reading-back.  Every text it reads back is one it
+;; wrote: unsigned, finite, non-zero, with a point or an "e" -- exactly
+;; what %decimal->flonum reads, and the clause string->number reached
+;; for each of them.  Asking %decimal->flonum directly keeps the full
+;; number recognizer out of a program that only writes a flonum.
+(define ($decimal-text->flonum s)
+  (%decimal->flonum (map (lambda (c) (char->integer c)) (string->list s))))
 (define ($shortest-decimal mag)
   ;; The scaling is done, and this is the point of the whole routine,
   ;; on the numerator and denominator as
@@ -410,7 +417,7 @@
                    (text (if (> ($decimal-length ds kk) $fl-max-decimal)
                              ($exponent-form ds kk)
                              ($place-point ds kk))))
-              (if (fl=? (string->number text) mag)
+              (if (fl=? ($decimal-text->flonum text) mag)
                   text
                   (try (+ d 1)))))))))
 
@@ -1091,146 +1098,150 @@
    ((and (pair? bs) (null? (cdr bs)) (= (car bs) 46))
     ($lexical-error 'read (string-append "a lone . is not a datum at "
                                  (%at-line $reader-line $reader-column))))
-   ((%bytes->number bs) => (lambda (v) v))
-   ;; Number-shaped and denoting no number.  Refused by name rather than
-   ;; allowed to become a symbol: the reader answered an error here
-   ;; before this file grew a second caller, and a token silently
-   ;; turning into the symbol 1/0 would be a change nobody asked for.
-   ((%denominator-zero-token? bs) (%denominator-zero-error))
-   (else (string->symbol (%bytes->string bs)))))
+   (else
+    (let ((r (%parse-number bs 10)))
+      (cond
+       ((not (pair? r)) r)
+       ;; Number-shaped and denoting no number.  Refused by name rather
+       ;; than allowed to become a symbol: the reader answered an error
+       ;; here before this file grew a second caller, and a token
+       ;; silently turning into the symbol 1/0 would be a change nobody
+       ;; asked for.  A numeral past the exponent limit is refused for
+       ;; the same reason.
+       ((eq? (car r) 'denominator-zero) (%denominator-zero-error))
+       ((eq? (car r) 'exponent-limit) (%exponent-limit-error))
+       (else (string->symbol (%bytes->string bs))))))))
 
-;; WHAT IS A NUMBER, once.  %finish-atom had these five clauses and
-;; string->number had two of them, so the public procedure was a proper
-;; subset of the reader: ratios, complexes and the non-finite spellings
-;; read from source and answered #f from text.  The face is stated here
-;; and both callers reach it -- the discipline %body->number already
-;; keeps for the four radices, which is why writing a second recogniser
-;; inside string->number would have been the wrong repair for a defect
-;; that IS a second recogniser.
+;; the two sign bytes, - and +
+(define (%sign-byte? b) (or (= b 45) (= b 43)))
+
+;; WHAT IS A NUMBER, once.  The reader and string->number both ask
+;; %parse-number, so neither takes a numeral the other refuses (ledger
+;; R115, R117, R119).  The reader used to peel #-prefixes in a path of
+;; its own that read a real body only, and string->number read no
+;; prefix at all; a complex number with an infinite or NaN part was a
+;; number nowhere.
 ;;
-;; -> a number, or #f.  What #f MEANS is the caller's to say: the reader
-;; asks %denominator-zero-token? and refuses, string->number stops here.
-(define (%bytes->number bs)
-  (cond
-   ((%special-number bs) => (lambda (v) v))
-   ((%number-token? bs) (%parse-int bs))
-   ((%decimal-token? bs) (%parse-decimal bs))
-   ((%ratio-token? bs) (%parse-ratio bs))
-   ((%complex-token? bs) (%parse-complex bs))
-   (else #f)))
-(define (%split-at bs byte)
-  ;; -> (before . after) at the first occurrence, or #f
-  (let loop ((pre '()) (bs bs))
-    (cond
-     ((null? bs) #f)
-     ((= (car bs) byte) (cons (reverse pre) (cdr bs)))
-     (else (loop (cons (car bs) pre) (cdr bs))))))
-;; A zero denominator is NOT a ratio token.  It has the shape and
-;; denotes nothing, so the recognisers answer no and each caller says
-;; what that means: string->number answers #f, and %finish-atom refuses
-;; it by name rather than letting it become a symbol.
-(define (%ratio-token? bs)
-  (let ((halves (%split-at bs 47)))                ; /
-    (and halves
-         (%number-token? (car halves))
-         (pair? (cdr halves))
-         (%all-digits? (cdr halves))
-         (not (%all-zero-digits? (cdr halves))))))
-
-;; Ratio-shaped with a zero denominator: what %ratio-token? just
-;; refused, told apart from text that is not a numeral at all.
+;; The face is R6RS's <number> in its rectangular forms, with this
+;; reader's decimal point and exponent in every radix (docs/limits.md):
+;;   - at most one radix prefix (#b #o #d #x) and at most one exactness
+;;     prefix (#e #i), in either order and either case;
+;;   - a real, or a complex number: real+imag i, real-imag i, +imag i or
+;;     -imag i, where either part may be +inf.0, -inf.0 or +nan.0, and
+;;     an imaginary part of one may be written as its sign alone (+i,
+;;     1-i).
 ;;
-;; A zero denominator has THREE positions, not one: the token itself,
-;; and either half of a complex numeral.  (read "1/0+2i") refused this
-;; before and must go on refusing it -- Chez does too -- so the test
-;; follows %complex-token? into the halves rather than stopping at the
-;; whole token.  It reuses %split-imag rather than restating how a
-;; complex numeral comes apart; that splitter already has two callers
-;; and this is the third.
-(define (%denominator-zero-token? bs)
-  (or (%zero-denominator-ratio? bs)
-      (let ((rev (reverse bs)))
-        (and (pair? rev)
-             (= (car rev) 105)                     ; trailing i
-             (let ((split (%split-imag (reverse (cdr rev)))))
-               (and split
-                    (or (%zero-denominator-ratio? (car split))
-                        (%zero-denominator-ratio? (cdr split)))))))))
+;; It never raises.  The answer is the number, or a FAILURE: a list
+;; whose first element names what was found.  What a failure means is
+;; the caller's to say -- the reader has a message for each, and
+;; string->number answers #f -- so the parser reports and does not
+;; decide.  A number is never a pair, so (pair? answer) tells the two
+;; apart.
+;;   (prefix-twice "radix") or (prefix-twice "exactness")
+;;   (unknown-prefix <byte>)
+;;   (denominator-zero)            a ratio n/0, in either part
+;;   (exponent-limit)              past $max-scale
+;;   (exact-non-finite)            #e on an infinity or a NaN
+;;   (not-a-number <body> <radix>) the body as it stood after the
+;;                                 prefixes, for %bad-prefixed
+;;
+;; radix is where the reading starts: 10 for the reader, the argument
+;; for string->number.  A radix prefix replaces it.
+(define (%parse-number bs radix)
+  (let peel ((bs bs) (radix radix) (radix? #f) (exactness #f))
+    (if (and (pair? bs) (= (car bs) 35) (pair? (cdr bs)))
+        (let ((c (cadr bs)) (rest (cddr bs)))
+          (cond
+           ((memv c '(98 66 111 79 100 68 120 88))
+            (if radix?
+                (list 'prefix-twice "radix")
+                (peel rest
+                      (cond ((memv c '(98 66)) 2)
+                            ((memv c '(111 79)) 8)
+                            ((memv c '(100 68)) 10)
+                            (else 16))
+                      #t exactness)))
+           ((memv c '(101 69 105 73))
+            (if exactness
+                (list 'prefix-twice "exactness")
+                (peel rest radix radix?
+                      (if (memv c '(101 69)) 'exact 'inexact))))
+           (else (list 'unknown-prefix c))))
+        (%parse-body bs radix exactness))))
 
-(define (%zero-denominator-ratio? bs)
-  (let ((halves (%split-at bs 47)))
-    (and halves
-         (%number-token? (car halves))
-         (pair? (cdr halves))
-         (%all-digits? (cdr halves))
-         (%all-zero-digits? (cdr halves)))))
-(define (%parse-ratio bs)
-  (let ((halves (%split-at bs 47)))
-    ($make-rat (%parse-int (car halves))
-               (%digits->int (cdr halves) 0))))
-(define (%real-token? bs)
-  (or (%number-token? bs) (%decimal-token? bs) (%ratio-token? bs)))
-(define (%parse-real bs)
-  (cond
-   ((%number-token? bs) (%parse-int bs))
-   ((%decimal-token? bs) (%parse-decimal bs))
-   (else (%parse-ratio bs))))
-(define (%complex-token? bs)
-  ;; [real](+|-)[real]i  or  (+|-)[real]i  or  [real]i
-  (and (pair? bs)
-       (let ((rev (reverse bs)))
-         (and (= (car rev) 105)                    ; trailing i
-              (let ((body (reverse (cdr rev))))
-                (let ((split (%split-imag body)))
-                  (and split
-                       (or (null? (car split)) (%real-token? (car split)))
-                       (let ((im (cdr split)))
-                         (or (equal? im '(43)) (equal? im '(45))
-                             (%real-token?
-                              (if (= (car im) 43) (cdr im) im)))))))))))
-(define (%split-imag body)
-  ;; split at the last +/- that isn't the leading sign; the imaginary
-  ;; part must carry a sign (R6RS: +2i, -i, 3+4i -- never bare 2i)
-  (let loop ((i (- (length body) 1)))
-    (cond
-     ((< i 1)
-      (if (and (pair? body) (memv (car body) '(43 45)))
-          (cons '() body)
-          #f))
-     ((memv (list-ref body i) '(43 45))
-      (cons ($take-n body i) (list-tail body i)))
-     (else (loop (- i 1))))))
+;; The body after its prefixes: a real, or a complex number ending in i.
+;; A failure in either part fails the number.  A zero denominator or the
+;; exponent limit is reported even when the other part is not a number,
+;; so (read "1/0+2i") stays refused as it was; a part that is not a
+;; number is reported as the whole body, which is what %bad-prefixed
+;; reads its offending byte from.
+(define (%parse-body bs radix exactness)
+  (let ((rev (reverse bs)))
+    (if (and (pair? rev) (= (car rev) 105))
+        (let* ((body (reverse (cdr rev)))
+               (at (%imag-sign-at body radix)))
+          (if (not at)
+              (list 'not-a-number bs radix)
+              (let* ((re (if (= at 0)
+                             (%apply-exactness (list 0 #f #f) exactness)
+                             (%parse-part ($take-n body at) radix exactness)))
+                     (imbs (list-tail body at))
+                     (im (if (null? (cdr imbs))
+                             (%apply-exactness (list 1 #f (= (car imbs) 45))
+                                               exactness)
+                             (%parse-part imbs radix exactness)))
+                     (failed (cond ((and (pair? re)
+                                         (not (eq? (car re) 'not-a-number)))
+                                    re)
+                                   ((and (pair? im)
+                                         (not (eq? (car im) 'not-a-number)))
+                                    im)
+                                   ((or (pair? re) (pair? im))
+                                    (list 'not-a-number bs radix))
+                                   (else #f))))
+                (or failed ($cx re im)))))
+        (%parse-part bs radix exactness))))
+
+;; Where a complex body splits into its two parts: at the last sign that
+;; is not the first byte and does not follow an exponent marker, or at
+;; 0 when the only sign is the first byte (+2i, -i), or #f when there is
+;; no sign to split at (an imaginary part carries one: R6RS has 3+4i and
+;; -i, never a bare 2i).  The marker test is %exp-marker? AT THE RADIX
+;; (ledger R119): "1+2e-3i" splits before the 2, not inside the exponent,
+;; while in hex e is a digit, so "#x1e+2i" splits before the 2 as well.
+(define (%imag-sign-at body radix)
+  (let loop ((bs body) (i 0) (prev #f) (at #f))
+    (if (null? bs)
+        (or at (and (pair? body) (%sign-byte? (car body)) 0))
+        (loop (cdr bs) (+ i 1) (car bs)
+              (if (and (< 0 i)
+                       (%sign-byte? (car bs))
+                       (not (%exp-marker? prev radix)))
+                  i
+                  at)))))
 (define ($take-n ls n)
   (if (zero? n) '() (cons (car ls) ($take-n (cdr ls) (- n 1)))))
-(define (%parse-complex bs)
-  (let* ((body (reverse (cdr (reverse bs))))       ; strip the i
-         (split (%split-imag body))
-         (re (if (null? (car split)) 0 (%parse-real (car split))))
-         (imbs (cdr split))
-         (im (cond
-              ((null? imbs) 1)
-              ((equal? imbs '(43)) 1)              ; +
-              ((equal? imbs '(45)) -1)             ; -
-              (else (%parse-real
-                     (if (= (car imbs) 43) (cdr imbs) imbs))))))
-    ($cx re im)))
-(define (%parse-decimal bs) (%decimal->flonum bs))
 
-(define (%sign-byte? b) (or (= b 45) (= b 43)))   ; - +
+;; One real: +inf.0, -inf.0, +nan.0 or -nan.0 in any radix, or a body
+;; %body->number reads, under the exactness prefix.  An infinity or a
+;; NaN has no exact value, so #e on one is a failure of its own.
+(define (%parse-part bs radix exactness)
+  (let ((special (%special-number bs)))
+    (if special
+        (if (eq? exactness 'exact) (list 'exact-non-finite) special)
+        (let ((r (%body->number bs radix)))
+          (cond
+           ((eq? r %denominator-zero) (list 'denominator-zero))
+           ((eq? r %exponent-limit) (list 'exponent-limit))
+           (r (%apply-exactness r exactness))
+           (else (list 'not-a-number bs radix)))))))
 
-(define (%number-token? bs)
-  ;; Both signs.  This took only `-` for its whole life, so `+42` was a
-  ;; symbol and `-42` a number -- a sign has two spellings and a face
-  ;; that accepts one of them is a half-fix that reads as a whole one.
-  (if (and (pair? bs) (%sign-byte? (car bs)))
-      (and (pair? (cdr bs)) (%all-digits? (cdr bs)))
-      (and (pair? bs) (%all-digits? bs))))
-
-;; The decimal face is ONE procedure that both recognises and builds,
-;; and the predicate below is defined in terms of it.  It used to be a
-;; scanner and a parser walking the same bytes by separate rules, which
-;; is two statements of one grammar: whichever one is edited alone
-;; becomes a token the other side answers differently.
+;; The decimal face is ONE procedure that both recognises and builds.
+;; It used to be a scanner and a parser walking the same bytes by
+;; separate rules, which is two statements of one grammar: whichever
+;; one is edited alone becomes a token the other side answers
+;; differently.  The printer reads its own texts back with it
+;; ($decimal-text->flonum).
 ;;
 ;; The digits are assembled as an EXACT RATIONAL and converted once.
 ;; Accumulating in floating point on the way in, or dividing by a power
@@ -1275,34 +1286,31 @@
         (loop (cdr bs) (+ (* v radix) (%digit-val (car bs) radix)) (+ n 1))
         (list v n bs))))
 
-;; %body->number answers one of THREE things, and this is the third.
-;; A ratio whose denominator is zero has the shape of a number and
-;; denotes none, and the two callers disagree about what to do with it:
-;; the reader refuses it, string->number answers #f.  So the parser
+;; %body->number answers one of FOUR things, and these are the third
+;; and the fourth.  A ratio whose denominator is zero has the shape of a
+;; number and denotes none, and a numeral past the exponent limit is one
+;; this parser will not build (see $max-scale).  The callers disagree
+;; about what to do with each: the reader refuses both, string->number
+;; answers #f for the first and refuses the second.  So the parser
 ;; reports WHAT IT FOUND and each caller states its own policy -- a
 ;; policy argument here would be the parser asking who called it.
 ;;
-;; A fresh pair rather than a symbol: a symbol can be written down, and
-;; a magnitude that happened to be one would collide with it.  This
-;; value never leaves the file.
+;; Fresh pairs rather than symbols: a symbol can be written down, and a
+;; magnitude that happened to be one would collide with it.  These
+;; values never leave the file.
 (define %denominator-zero (list 'denominator-zero))
+(define %exponent-limit (list 'exponent-limit))
 
 ;; The only way to ask whether an answer carries fields.  Every reader
 ;; of car/cadr/caddr below goes through this first, so "indexed into
 ;; the marker" is not a mistake that can be written here.
 (define (%number-body? r)
-  (and (pair? r) (not (eq? r %denominator-zero))))
+  (and (pair? r)
+       (not (eq? r %denominator-zero))
+       (not (eq? r %exponent-limit))))
 
-;; All digits and all of them zero -- a byte scan, NOT a parse.  A token
-;; predicate that answers by running the parser is how an error inside
-;; the parser escapes through a question that was only yes or no.
-(define (%all-zero-digits? bs)
-  (and (pair? bs)
-       (let loop ((bs bs))
-         (or (null? bs)
-             (and (= (car bs) 48) (loop (cdr bs)))))))
-
-(define (%body->number bs radix)  ; -> (magnitude inexact? neg) | #f | %denominator-zero
+;; -> (magnitude inexact? neg) | #f | %denominator-zero | %exponent-limit
+(define (%body->number bs radix)
   (and
    (pair? bs)
    (let* ((neg (= (car bs) 45))
@@ -1347,14 +1355,16 @@
                        ;; which is why this is shorter than the version
                        ;; that treated ten specially.
                        (whole (+ (* int-v (%expt-int radix frac-n)) frac-v))
-                       (scale (- (if (eq? e 'none) 0 e) frac-n))
-                       (%bounded (%check-scale! scale))
-                       (mag (if (< scale 0)
-                                ($make-rat whole (%expt-int radix (- 0 scale)))
-                                (* whole (%expt-int radix scale)))))
-                  ;; R6RS: a decimal point or an exponent makes it
-                  ;; inexact unless a prefix says otherwise
-                  (list mag (or dotted (not (eq? e 'none))) neg)))))))))) 
+                       (scale (- (if (eq? e 'none) 0 e) frac-n)))
+                  (if (%scale-in-range? scale)
+                      (let ((mag (if (< scale 0)
+                                     ($make-rat whole
+                                                (%expt-int radix (- 0 scale)))
+                                     (* whole (%expt-int radix scale)))))
+                        ;; R6RS: a decimal point or an exponent makes it
+                        ;; inexact unless a prefix says otherwise
+                        (list mag (or dotted (not (eq? e 'none))) neg))
+                      %exponent-limit))))))))))
 
 (define (%expt-int b n) (let loop ((i n) (a 1)) (if (= i 0) a (loop (- i 1) (* a b)))))
 
@@ -1379,14 +1389,20 @@
 ;; the exactness prefix, since only #e/#i decides whether the answer
 ;; is a flonum or a refused bignum.  Erring here is the same trade the
 ;; division-by-zero refusal above already makes in this parser.
+;;
+;; The parser reports the limit as %exponent-limit and raises nothing,
+;; so each caller words its own refusal: the reader with the lexical
+;; error below, string->number with &implementation-restriction (ledger
+;; R122 has the rest).
 (define $max-scale 10000)
-(define (%check-scale! scale)
-  (when (< $max-scale (if (< scale 0) (- 0 scale) scale))
-    ($lexical-error 'read
-            (string-append
-             "exponent out of range -- at most 10^"
-             (number->string $max-scale) " at "
-             (%at-line $reader-line $reader-column)))))
+(define (%scale-in-range? scale)
+  (<= (if (< scale 0) (- 0 scale) scale) $max-scale))
+(define (%exponent-limit-error)
+  ($lexical-error 'read
+          (string-append
+           "exponent out of range -- at most 10^"
+           (number->string $max-scale) " at "
+           (%at-line $reader-line $reader-column))))
 
 ;; Turn (magnitude inexact? neg) into the number, under an exactness
 ;; that is 'exact, 'inexact, or #f for "whatever the spelling said".
@@ -1402,44 +1418,41 @@
         (if neg (- 0 mag) mag))))
 
 ;; ---- #b #o #d #x and #e #i ---------------------------------------
-;; Entered with the byte after `#` already read.  The rest of the
-;; token is gathered and the prefixes are peeled off the front, at
-;; most one radix and at most one exactness, in either order --
-;; `#e#x1f` and `#x#e1f` are both 31, and `#x#x1f` and `#e#i1.5` are
-;; both refused.
+;; Entered with the byte after `#` already read.  The rest of the token
+;; is gathered -- %read-token does not stop at `#`, so stacked prefixes
+;; stay in it -- and %parse-number reads it: at most one radix and at
+;; most one exactness, in either order, so `#e#x1f` and `#x#e1f` are
+;; both 31.  A prefixed token that is not a number is refused, never
+;; made a symbol, and each failure has its message here.
 (define (%read-prefixed first)
-  (let ((token (cons 35 (cons first (%read-token '())))))
-    (let peel ((bs token) (radix #f) (exactness #f))
-      (if (and (pair? bs) (= (car bs) 35) (pair? (cdr bs)))
-          (let* ((c (cadr bs))
-                 (radix! (lambda (r)
-                           (when radix (%prefix-twice "radix"))
-                           (peel (cddr bs) r exactness)))
-                 (exact! (lambda (x)
-                           (when exactness (%prefix-twice "exactness"))
-                           (peel (cddr bs) radix x))))
-            (cond
-             ((memv c '(98 66)) (radix! 2))
-             ((memv c '(111 79)) (radix! 8))
-             ((memv c '(100 68)) (radix! 10))
-             ((memv c '(120 88)) (radix! 16))
-             ((memv c '(101 69)) (exact! 'exact))
-             ((memv c '(105 73)) (exact! 'inexact))
-             ;; A `#` inside a number token that is not a prefix is an
-             ;; error, not a datum.  Answering #f here would make the
-             ;; reader hand back the boolean false for "#x#q1" -- a
-             ;; value, from a token that has no value.
-             (else
-              ($lexical-error 'read
-                      (string-append "unrecognised number prefix #"
-                                     (string (integer->char c)) " at "
-                                     (%at-line $reader-line $reader-column))))))
-          (let* ((base (or radix 10))
-                 (r (%body->number bs base)))
-            (cond
-             ((eq? r %denominator-zero) (%denominator-zero-error))
-             (r (%apply-exactness r exactness))
-             (else (%bad-prefixed bs base))))))))
+  (let ((r (%parse-number (cons 35 (cons first (%read-token '()))) 10)))
+    ;; cond and eq?, not case: a program may define a macro named case,
+    ;; and that macro reaches a case written in the prelude before the
+    ;; definition is refused (test/import-refusals.mjs)
+    (cond
+     ((not (pair? r)) r)
+     ((eq? (car r) 'prefix-twice) (%prefix-twice (cadr r)))
+     ;; A `#` inside a number token that is not a prefix is an error,
+     ;; not a datum.  Answering #f here would make the reader hand back
+     ;; the boolean false for "#x#q1" -- a value, from a token that has
+     ;; no value.
+     ((eq? (car r) 'unknown-prefix)
+      ($lexical-error 'read
+              (string-append "unrecognised number prefix #"
+                             (string (integer->char (cadr r))) " at "
+                             (%at-line $reader-line $reader-column))))
+     ((eq? (car r) 'denominator-zero) (%denominator-zero-error))
+     ((eq? (car r) 'exponent-limit) (%exponent-limit-error))
+     ;; R6RS gives #e on an infinity or a NaN no value, and Chez's
+     ;; string->number answers #f for it; the reader refuses it as a
+     ;; restriction rather than a malformed token, since the text is
+     ;; well formed
+     ((eq? (car r) 'exact-non-finite)
+      ($restriction-error 'read
+              (string-append "an infinity or a NaN has no exact value,"
+                             " so #e cannot apply to it at "
+                             (%at-line $reader-line $reader-column))))
+     (else (%bad-prefixed (cadr r) (caddr r))))))
 
 ;; Say WHY, naming the byte and the base.  A reader that only reports
 ;; "that is not a number" sends the writer looking at the wrong end of
@@ -1524,8 +1537,6 @@
            (if neg (- 0 (car d)) (car d)))))
    (else #f)))
 
-(define (%decimal-token? bs) (if (%decimal->flonum bs) #t #f))
-
 ;; +inf.0 -inf.0 +nan.0 -nan.0, built by arithmetic: this file cannot
 ;; write a literal for any of them, and would not want to -- a literal
 ;; would be read by the very reader being defined.
@@ -1544,20 +1555,6 @@
      ((string=? s "-inf.0") (fl/ (fixnum->flonum -1) zero))
      ((or (string=? s "+nan.0") (string=? s "-nan.0")) (fl/ zero zero))
      (else #f))))
-(define (%all-digits? bs)
-  (if (null? bs)
-      #t
-      (and (< 47 (car bs)) (< (car bs) 58)
-           (%all-digits? (cdr bs)))))
-(define (%parse-int bs)
-  (cond
-   ((= (car bs) 45) (- 0 (%digits->int (cdr bs) 0)))
-   ((= (car bs) 43) (%digits->int (cdr bs) 0))
-   (else (%digits->int bs 0))))
-(define (%digits->int bs acc)
-  (if (null? bs)
-      acc
-      (%digits->int (cdr bs) (+ (* acc 10) (- (car bs) 48)))))
 
 (define (%bytes->string bs)
   (let ((s (%make-string (length bs))))
@@ -2415,19 +2412,51 @@
         (let ((acc (cons (string-ref "0123456789ABCDEF" (remainder k r)) acc))
               (q (quotient k r)))
           (if (zero? q) (list->string acc) (loop q acc))))))
-;; The same face the reader reads, and #f for everything else --
-;; including a numeral that denotes no number, which the reader refuses
-;; and this answers #f for, as R6RS requires and as the reference does.
+;; The same face the reader reads, prefixes included, and #f for every
+;; other text -- including a numeral that denotes no number, which the
+;; reader refuses and this answers #f for, as R6RS requires and as the
+;; reference does.
 ;;
 ;; NOT the reader itself: %finish-atom falls back to string->symbol, and
 ;; a procedure whose job is to answer #f cannot be built on one whose
-;; job is to answer a symbol.
+;; job is to answer a symbol.  Both ask %parse-number, which reports
+;; and does not decide.
 ;;
-;; The `#` prefixes are still absent here, and wiring did not add them:
-;; they are read by %read-hash, one layer above the number body, so
-;; (string->number "#x10") is still #f where Chez answers 16.
-(define (string->number s)
-  (%bytes->number (map (lambda (c) (char->integer c)) (string->list s))))
+;; One failure is not #f: a numeral past the exponent limit IS a number,
+;; and this parser will not build it, so it is refused as a restriction
+;; with the text as the irritant (ledger R122).
+;;
+;; R6RS gives string->number an optional radix.  The procedure below
+;; keeps its one parameter, so a call with one argument compiles as it
+;; always did; the expander sends a call written with two arguments to
+;; $string->number/radix and string->number used as a value to
+;; $string->number/any ($count-dispatch in src/compiler.ss).  The radix
+;; is where %parse-number starts, and a radix prefix in the text
+;; replaces it: (string->number "#b101" 16) is 5.
+(define (string->number s) ($string->number/radix s 10))
+(define ($string->number/radix s r)
+  (unless (string? s)
+    (assertion-violation 'string->number "not a string" s))
+  (unless (and (fixnum? r) (or (= r 2) (= r 8) (= r 10) (= r 16)))
+    (assertion-violation 'string->number "the radix must be 2, 8, 10 or 16"
+                         r))
+  (let ((n (%parse-number (map (lambda (c) (char->integer c))
+                               (string->list s))
+                          r)))
+    (cond
+     ((not (pair? n)) n)
+     ((eq? (car n) 'exponent-limit)
+      ($restriction-error 'string->number
+                          (string-append "exponent out of range -- at most 10^"
+                                         (number->string $max-scale))
+                          s))
+     (else #f))))
+(define ($string->number/any s . more)
+  (cond
+   ((null? more) (string->number s))
+   ((null? (cdr more)) ($string->number/radix s (car more)))
+   (else (assertion-violation 'string->number "takes one or two arguments"
+                              (+ 1 (length more))))))
 
 ;; gensyms: fresh uninterned symbol structs; identity comes from the
 ;; struct allocation, so even same-named gensyms are distinct

@@ -283,7 +283,9 @@ did not implement it: it built the exact ratio and handed it to
 and divided. Past 17 significant digits the numerator no longer fits 53
 bits, so that was three roundings, not one.
 
-**Now**: `%parse-decimal` and the ratio branch of `$->fl` both call
+**Now**: the decimal reader (`%decimal->flonum`, through
+`%apply-exactness`; `%parse-decimal` until ledger R115 merged the
+number recognizers) and the ratio branch of `$->fl` both call
 `$exact->fl`, so the comment describes the code. All 600 literals agree
 between the hosts and all 600 match an arbitrary-precision oracle.
 Runtime `string->number` shares the path: over 500 17-digit decimals it

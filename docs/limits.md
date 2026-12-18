@@ -583,6 +583,66 @@ a deliberate divergence from its oracle, and the list of them lives in
 the generator so that regenerating the fixture cannot quietly restore
 Chez's answer.
 
+## Reading a number
+
+`read` and `string->number` take the same numbers: one recognizer reads
+a token for both (since ledgers R115, R117 and R119), so a numeral one of
+them takes the other takes too. It reads R6RS's `<number>` in its
+rectangular forms, with the extension in the section above.
+
+- **Prefixes.** At most one radix prefix (`#b`, `#o`, `#d`, `#x`) and at
+  most one exactness prefix (`#e`, `#i`), in either order and either
+  case: `#x10` and `#X10` are 16, `#e#x10` and `#x#e10` are 16, and
+  `#i#x10` is 16.0. A second prefix of either kind is not a number.
+- **Complex numbers** are `a+bi`, `a-bi`, `+bi` and `-bi`, and an
+  imaginary part of one may be its sign alone: `+i`, `1-i`. The parts
+  split at a sign that is not the first character and does not follow
+  an exponent marker, so `1+2e-3i` is 1.0+0.002i. The marker is judged in
+  the number's radix, so in hex, where `e` is a digit, `#x1e+2i` is
+  30+2i.
+- **Infinities and NaN** (`+inf.0`, `-inf.0`, `+nan.0`, and `-nan.0`,
+  which reads as `+nan.0`) are taken in every radix and in either part
+  of a complex number: `#b+inf.0`, `1.0+inf.0i`, `+inf.0+nan.0i`, and
+  `+inf.0i`, which is 0.0+inf.0i. Texts such as `1.0+inf.0i` and
+  `+inf.0i` used to read as symbols; they are numbers now, as R6RS
+  says.
+- **Exactness** applies to the whole number. `#e` gives the exact value
+  (`#e1.5` is 3/2, `#e1.5+2.5i` is 3/2+5/2i) and `#i` the inexact one
+  (`#i1/2` is 0.5). An infinity or a NaN has no exact value:
+  `string->number` answers `#f` for `#e+inf.0`, as Chez does, and `read`
+  refuses it with `&implementation-restriction`, who `read`.
+- **`(string->number text radix)`** takes a radix of 2, 8, 10 or 16, an
+  exact integer. Anything else, an inexact `16.0` among them, is refused
+  with `&assertion`, who `string->number`, the radix as the irritant; a
+  `text` that is not a string is refused first. Chez takes any radix
+  from 2 to 36. R6RS names these four and has a prefix for each of them,
+  so a text this reader takes can always say its radix itself. A radix
+  prefix in the text replaces the argument: `(string->number "#b101" 16)`
+  is 5. A third argument is refused with `&assertion`.
+- **What is not a number.** `string->number` answers `#f`. `read` makes
+  an unprefixed token a symbol, refuses a prefixed one with a lexical
+  error that names the offending character and the radix, and refuses a
+  zero denominator (`1/0`, `1/0+2i`) with a lexical error, as before.
+  `string->number` answers `#f` for a zero denominator.
+- **The exponent limit.** A numeral whose exponent would scale it past
+  10^10000, either way, is not built: the exact arithmetic it needs
+  grows with the exponent the text chooses. `read` refuses it with a
+  lexical error, as before. `string->number` refuses it with
+  `&implementation-restriction`, who `string->number`, the text as the
+  irritant; the text is a number, so `#f` would be wrong. Chez answers
+  +inf.0 for `1e99999`, 0.0 for `1e-99999` and the exact integer for
+  `#e1e99999` (ledger R122).
+- **Not read yet.** Polar notation, `1@2` (ledger R120): `string->number`
+  answers `#f` and `read` makes it a symbol. The mantissa width,
+  `1.5|53` (ledger R121): `string->number` answers `#f`, and `read`
+  takes the `|` as the start of a `|...|` symbol and refuses the
+  unterminated text with a lexical error.
+
+A call of `string->number` with one argument compiles to exactly the
+code it did before: the compiler sends a call written with two
+arguments, and `string->number` used as a value, to separate prelude
+procedures.
+
 ## Writing a number in a radix
 
 `(number->string z radix)` takes a radix of 2, 8, 10 or 16, an exact
@@ -619,11 +679,10 @@ on both targets.
   the irritant, once the number and the radix have been checked. What
   R6RS's least precision is depends on how a reader treats a mantissa
   width, a question not taken up yet.
-- **Reading back.** The reader reads the finite real forms back:
-  `#b#i11/10` is 1.5. It does not yet read a prefixed infinity or NaN
-  (`#b+inf.0`) or any prefixed complex number (ledger R115), so those
-  texts are written correctly but cannot yet be read here with the
-  radix prefix in front.
+- **Reading back.** `read` and `string->number` read every text written
+  here back as the same number, prefixed infinities and complex numbers
+  included: `#b#i11/10` is 1.5, `#b+inf.0` is +inf.0 and `#b#i11/10-0i`
+  is 1.5-0.0i (ledgers R115 and R117; the section above).
 
 A call with one argument compiles to exactly the code it did before:
 the compiler sends a call written with two or three arguments, and
