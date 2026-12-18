@@ -252,7 +252,7 @@ Where these are narrower than R6RS:
 
 Still missing from R6RS, by group, for later batches of R20:
 `flexp`, `fllog`, `flexpt`, `flasin`, `flacos` and `flatan` with
-`expt`, `exp`, `log` and the inverse trigonometric functions
+`expt`, `exp`, `log`, `angle` and the inverse trigonometric functions
 (`flasin`/`flacos`/`flatan`/`flatan2` live in `(gfx mat)`); binary file
 ports;
 `current-error-port` and the `standard-` ports; `open-file-input-port`
@@ -462,6 +462,16 @@ at small `|x|`, `tan` is as good as `sin`/`cos`.
 under other names — one polynomial for the whole system — so all of
 the above applies to them unchanged.
 
+**Polar literals carry this difference into source** (ledger R131).
+`1@2` in a source file is read by Chez's reader at stage0, which uses
+the C library's `sin` and `cos`, and by goeteia's own reader at stage1,
+which uses these. They differ from about the 10th digit, and even at 0:
+`(cos 0.0)` is 0.9999999999939766 here, so `1@0.0` differs between the
+hosts as well. "Reading a number" lists the polar literals that give
+the same constant on both. Making them all agree would need `sin` and
+`cos` equal to the build machine's C library bit for bit; the host's
+own `Math.sin` is not either.
+
 ## Exponent syntax: fixed, and the hint that named it is gone
 
 This entry described a real limitation and no longer does. The
@@ -588,7 +598,7 @@ Chez's answer.
 `read` and `string->number` take the same numbers: one recognizer reads
 a token for both (since ledgers R115, R117 and R119), so a numeral one of
 them takes the other takes too. It reads R6RS's `<number>` in its
-rectangular forms, with the extension in the section above.
+rectangular and polar forms, with the extension in the section above.
 
 - **Prefixes.** At most one radix prefix (`#b`, `#o`, `#d`, `#x`) and at
   most one exactness prefix (`#e`, `#i`), in either order and either
@@ -681,8 +691,47 @@ rectangular forms, with the extension in the section above.
     between 1e2000 and 1e2999, so `1e2999|0` is +inf.0 there; here a
     width of 0 gives 0.0 up to the limit. Only a width of 0 is
     affected, and only for exponents from about 2999 to 10000.
-- **Not read yet.** Polar notation, `1@2` (ledger R120): `string->number`
-  answers `#f` and `read` makes it a symbol.
+- **Polar notation** (since ledger R120) is `m@a`, a magnitude and an
+  angle in radians. Each side is a real as this reader reads one, in
+  any radix and under any prefix: a ratio, an exponent, a width, an
+  infinity or a NaN. So `1@2`, `#x10@0`, `1.5|53@2` and `1e99999@2` are
+  numbers. The value is `(make-polar m a)`.
+  - **Exactness applies to each part first**, as in Chez: `#i1@0` is
+    `(make-polar 1.0 0.0)`, `#e1@0.0` is 1 and `#e1.5@0` is 3/2. `#e`
+    on a text whose value is not exact, a nonzero magnitude at a
+    nonzero angle such as `#e1@2`, gets `#f` from `string->number` and
+    `&implementation-restriction` from `read`, as `#e+inf.0` does.
+  - **What is not a number:** any other text with an `@`. That is an
+    empty side (`1@`, `@1`), a second `@` (`1@2@3`), and the two forms
+    nested in each other (`1@2+3i`, `1+2i@3`, `1@2i`), which R6RS's
+    grammar does not have. Such a token reads as before: a symbol when
+    unprefixed, a lexical error when prefixed. A part's own refusal
+    refuses the whole: `1/0@1` is a lexical error from `read` and `#f`
+    from `string->number`.
+  - **The value uses goeteia's own `cos` and `sin`**, which are not the
+    C library's (see "Trigonometric accuracy"). stage0 reads source
+    with Chez's reader, so a polar literal can compile to a different
+    constant on the two hosts (ledger R131): `1@2` has the imaginary
+    part 0.9092974268256817 at stage0 and 0.9092974268256551 at stage1,
+    and `1@0.0` has the real part 1.0 at stage0 and 0.9999999999939766
+    at stage1. A literal gives the same constant on both hosts when its
+    angle is an exact 0 (`1@0`, `+inf.0@0`), when its magnitude is an
+    exact 0 (`0@2`, `0@2.0`), or when its angle is infinite or a NaN
+    and its magnitude is not an exact 0 (`1@+inf.0` is +nan.0+nan.0i on
+    both). `string->number` at run time uses goeteia's `cos` and `sin`
+    on both targets, so it gives the stage1 value.
+- **`make-polar`** (since ledger R124) is bound: `(make-polar m a)` is
+  m cos a + m sin a i, with goeteia's `cos` and `sin`. As in Chez, an
+  exact 0 angle answers the magnitude itself (`(make-polar 1 0)` is 1),
+  and an exact 0 magnitude answers exact 0 at any angle, `+inf.0` and
+  `+nan.0` included (`(make-polar 0 2.0)` is 0). An argument that is
+  not a real number is refused with `&assertion`, who `make-polar`, the
+  argument as the irritant. A program that defines `make-polar` itself
+  now collides with the `(rnrs)` export, as with any other; importing
+  `(except (rnrs) make-polar)` leaves the name free.
+- **`angle` is not bound yet.** It needs a two-argument `atan` that
+  tells -0.0 from 0.0, and goes with the inverse trigonometric
+  functions R20 still lists as missing.
 
 A call of `string->number` with one argument compiles to exactly the
 code it did before: the compiler sends a call written with two

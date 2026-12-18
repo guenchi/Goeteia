@@ -1195,6 +1195,9 @@
 ;;                                 by %beyond-limit
 ;;   (width-limit)                 a mantissa width past $max-scale
 ;;   (exact-non-finite)            #e on an infinity or a NaN
+;;   (exact-polar)                 #e on a polar number whose value is
+;;                                 not exact: a nonzero magnitude at a
+;;                                 nonzero angle
 ;;   (not-a-number <body> <radix>) the body as it stood after the
 ;;                                 prefixes, for %bad-prefixed
 ;;
@@ -1222,13 +1225,45 @@
            (else (list 'unknown-prefix c))))
         (%parse-body bs radix exactness))))
 
-;; The body after its prefixes: a real, or a complex number ending in i.
-;; A failure in either part fails the number.  A zero denominator or the
-;; exponent limit is reported even when the other part is not a number,
-;; so (read "1/0+2i") stays refused as it was; a part that is not a
-;; number is reported as the whole body, which is what %bad-prefixed
-;; reads its offending byte from.
+;; The body after its prefixes: a real, a polar number m@a, or a
+;; rectangular one ending in i.  A text with an @ is polar or nothing:
+;; R6RS nests neither form in the other, so "1@2+3i" and "1+2i@3" are
+;; not numbers, and they fail as a side that is not a real.
 (define (%parse-body bs radix exactness)
+  (if (memv 64 bs)
+      (%parse-polar bs radix exactness)
+      (%parse-rectangular bs radix exactness)))
+
+;; A complex number has two parts, and a failure in either fails it.  A
+;; zero denominator, a limit, or #e on an infinity is reported even when
+;; the other part is not a number, so (read "1/0+2i") stays refused as
+;; it was; a part that is not a number is reported as the whole body,
+;; which is what %bad-prefixed reads its offending byte from.  #f when
+;; both parts are numbers.
+(define (%parts-failure p q bs radix)
+  (cond ((and (pair? p) (not (eq? (car p) 'not-a-number))) p)
+        ((and (pair? q) (not (eq? (car q) 'not-a-number))) q)
+        ((or (pair? p) (pair? q)) (list 'not-a-number bs radix))
+        (else #f)))
+
+;; m@a: the text up to the first @ and the text after it, each a real
+;; under the prefix's exactness, combined by $polar, the one place
+;; make-polar's rules live.  A second @ leaves the angle not a real.
+;; #e holds the result only when $polar answers exactly, at an exact
+;; zero angle or an exact zero magnitude.
+(define (%parse-polar bs radix exactness)
+  (let* ((at (- (length bs) (length (memv 64 bs))))
+         (m (%parse-part ($take-n bs at) radix exactness))
+         (a (%parse-part (list-tail bs (+ at 1)) radix exactness))
+         (failed (%parts-failure m a bs radix)))
+    (or failed
+        (let ((z ($polar m a)))
+          (if (and (eq? exactness 'exact) (not (exact? z)))
+              (list 'exact-polar)
+              z)))))
+
+;; re+imi: split at the sign that begins the imaginary part
+(define (%parse-rectangular bs radix exactness)
   (let ((rev (reverse bs)))
     (if (and (pair? rev) (= (car rev) 105))
         (let* ((body (reverse (cdr rev)))
@@ -1243,15 +1278,7 @@
                              (%apply-exactness (list 1 #f (= (car imbs) 45))
                                                exactness)
                              (%parse-part imbs radix exactness)))
-                     (failed (cond ((and (pair? re)
-                                         (not (eq? (car re) 'not-a-number)))
-                                    re)
-                                   ((and (pair? im)
-                                         (not (eq? (car im) 'not-a-number)))
-                                    im)
-                                   ((or (pair? re) (pair? im))
-                                    (list 'not-a-number bs radix))
-                                   (else #f))))
+                     (failed (%parts-failure re im bs radix)))
                 (or failed ($cx re im)))))
         (%parse-part bs radix exactness))))
 
@@ -1645,6 +1672,13 @@
       ($restriction-error 'read
               (string-append "an infinity or a NaN has no exact value,"
                              " so #e cannot apply to it at "
+                             (%at-line $reader-line $reader-column))))
+     ;; the same for a polar number at a nonzero angle: its parts are
+     ;; a cosine and a sine, which have no exact value
+     ((eq? (car r) 'exact-polar)
+      ($restriction-error 'read
+              (string-append "a polar number at a nonzero angle has no"
+                             " exact value, so #e cannot apply to it at "
                              (%at-line $reader-line $reader-column))))
      (else (%bad-prefixed (cadr r) (caddr r))))))
 
@@ -4490,6 +4524,20 @@
     (%make-complex ($->fl re 'make-rectangular "not a number") im))
    (else (%make-complex re im))))
 (define (make-rectangular re im) ($cx re im))
+
+;; make-polar's value, for make-polar and for the reader's m@a.  An
+;; exact zero angle is the magnitude itself, and an exact zero
+;; magnitude is exact 0 at any angle, so those two need no cosine;
+;; every other pair goes through goeteia's own cos and sin, which are
+;; not the C library's (docs/limits.md, "Trigonometric accuracy").
+(define ($polar m a)
+  (cond ((eqv? a 0) m)
+        ((eqv? m 0) 0)
+        (else (make-rectangular (* m (cos a)) (* m (sin a))))))
+(define (make-polar m a)
+  (unless (real? m) (assertion-violation 'make-polar "not a real number" m))
+  (unless (real? a) (assertion-violation 'make-polar "not a real number" a))
+  ($polar m a))
 (define (real-part x) (if (%complex? x) (%cx-re x) x))
 (define (imag-part x) (if (%complex? x) (%cx-im x) 0))
 (define (magnitude x)

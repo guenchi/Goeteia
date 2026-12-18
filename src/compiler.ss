@@ -3423,7 +3423,9 @@
     put-bytevector
     ;; R20 (programs): exit and command-line, prelude definitions that
     ;; reach the host through the js bridge
-    exit command-line))
+    exit command-line
+    ;; R124: make-polar, a prelude definition
+    make-polar))
 
 ;; ---- the import map ----------------------------------------------
 ;;
