@@ -31,6 +31,9 @@ function compileError(src) {
 const rows = [
     ['define, function form',        '(import (rnrs))\n(define (car x) 99)',                     /imported name may not be defined; exclude it with except: car/],
     ['define, value form',           '(import (rnrs))\n(define car (lambda (x) 99))',            /imported name may not be defined; exclude it with except: car/],
+    // make-polar is an (rnrs) export (ledger R124): without the export a prelude definition is still visible
+    // (bound-in-scope?), so this row and test/make-polar-can-be-left-out-of-rnrs.ss are what pin it (M68 mutant j)
+    ['define of make-polar, an (rnrs) export', '(import (rnrs))\n(define (make-polar m a) 1)', /imported name may not be defined; exclude it with except: make-polar/],
     ['define-syntax of a keyword',   '(import (rnrs))\n(define-syntax case (syntax-rules () ((_ x) x)))', /imported name may not be defined; exclude it with except: case/],
     ['record whose name collides',   '(import (rnrs))\n(define-record-type vector (fields ref))', /imported name may not be defined; exclude it with except:/],
     ['set! of an imported variable', '(import (rnrs))\n(set! car 5)',                            /imported name may not be assigned; exclude it with except: car/],

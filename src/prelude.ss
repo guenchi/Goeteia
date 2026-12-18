@@ -4540,9 +4540,81 @@
   ($polar m a))
 (define (real-part x) (if (%complex? x) (%cx-re x) x))
 (define (imag-part x) (if (%complex? x) (%cx-im x) 0))
+;; magnitude, as Chez answers it (ledger R129).  A real is its absolute
+;; value with its exactness; a flonum goes through flabs, since abs
+;; keeps the sign of -0.0.  An exact non-real is the exact root of its
+;; sum of squares when that sum is a rational square, and otherwise an
+;; inexact root taken without leaving the double range early.  An
+;; inexact complex is scaled by a power of two, so it overflows or
+;; underflows only when the answer does.  Its last bit can differ from
+;; the C library's hypot, which is what Chez answers.  There is no mixed
+;; complex: $cx makes inexactness contagious across the parts.
 (define (magnitude x)
-  (let ((re (real-part x)) (im (imag-part x)))
-    (flsqrt ($->fl (+ (* re re) (* im im)) 'magnitude "not a number"))))
+  (cond
+   ((not (number? x)) (assertion-violation 'magnitude "not a number" x))
+   ((flonum? x) (flabs x))
+   ((real? x) (abs x))
+   ((flonum? (real-part x)) ($magnitude-fl (real-part x) (imag-part x)))
+   (else ($magnitude-exact (+ (* (real-part x) (real-part x))
+                              (* (imag-part x) (imag-part x)))))))
+
+;; s > 0, exact: the exact root when s's numerator and denominator are
+;; both squares, else the inexact one
+(define ($magnitude-exact s)
+  (call-with-values (lambda () (exact-integer-sqrt (numerator s)))
+    (lambda (rn en)
+      (call-with-values (lambda () (exact-integer-sqrt (denominator s)))
+        (lambda (rd ed)
+          (if (and (eqv? en 0) (eqv? ed 0))
+              (/ rn rd)
+              ($sqrt-exact->fl s)))))))
+
+;; The square root of an exact s > 0 as a flonum.  s is divided by 4^k,
+;; exactly, so that the quotient lies in [1/4, 4) and converts in one
+;; rounding; its root is then multiplied by 2^k in two halves, each a
+;; power of two a double holds, so the result overflows or underflows
+;; only when the root itself is out of range.
+(define ($sqrt-exact->fl s)
+  (let* ((k (quotient (- ($int-bitlen (numerator s))
+                         ($int-bitlen (denominator s)))
+                      2))
+         (t (if (< k 0)
+                (* s (bitwise-arithmetic-shift 1 (* -2 k)))
+                (/ s (bitwise-arithmetic-shift 1 (* 2 k)))))
+         (k1 (quotient k 2)))
+    (fl* (fl* (flsqrt ($->fl t 'magnitude "not a number")) ($pow2->fl k1))
+         ($pow2->fl (- k k1)))))
+
+;; 2^j as a flonum, for j a double's exponents reach
+(define ($pow2->fl j)
+  (if (< j 0)
+      ($exact->fl 1 (bitwise-arithmetic-shift 1 (- 0 j)))
+      ($exact->fl (bitwise-arithmetic-shift 1 j) 1)))
+
+;; |x+yi| for flonums.  An infinite part answers +inf.0 even beside a
+;; NaN, as C's hypot does; then a NaN answers NaN.  Otherwise the parts
+;; are scaled by an exact power of two when the larger is past 2^500 or
+;; below 2^-500, the root of the sum of squares is taken, and the scale
+;; is undone.  Every step is exact or one IEEE operation, so wasm and js
+;; agree.
+(define $2^500 3.273390607896142e150)
+(define $2^-500 3.054936363499605e-151)
+(define $2^600 4.149515568880993e180)
+(define $2^-600 2.409919865102884e-181)
+(define ($magnitude-fl x y)
+  (let ((a (flabs x)) (b (flabs y)))
+    (cond
+     ((or (fl=? a +inf.0) (fl=? b +inf.0)) +inf.0)
+     ((or (not (fl=? a a)) (not (fl=? b b))) +nan.0)
+     (else
+      (let ((m (if (fl<? a b) b a)))
+        (cond
+         ((fl<? $2^500 m)
+          (fl* ($root-of-squares (fl* a $2^-600) (fl* b $2^-600)) $2^600))
+         ((fl<? m $2^-500)
+          (fl* ($root-of-squares (fl* a $2^600) (fl* b $2^600)) $2^-600))
+         (else ($root-of-squares a b))))))))
+(define ($root-of-squares a b) (flsqrt (fl+ (fl* a a) (fl* b b))))
 
 ;; ---- file ports ----
 ;;

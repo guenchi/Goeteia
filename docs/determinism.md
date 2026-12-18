@@ -136,6 +136,27 @@ value are `eq?` on JS and not on wasm. An `eq`-keyed table whose keys
 are computed numbers therefore behaves differently on the two targets.
 Case D2a below has the reproduction and what to do instead.
 
+**A few source literals compile to different constants under the two
+compiler hosts.** stage0 reads a source file with Chez's reader, and
+stage1 with goeteia's own; for these two kinds of literal the two
+readers give different numbers, so the two builds of one file are not
+the same program. Both are accepted and documented in
+`docs/limits.md`, "Reading a number".
+
+- **A mantissa width of 0 on a far exponent** (ledger R127). Chez's
+  reader ignores the width once the exponent is past some point between
+  2000 and 2999, so `1e3000|0` and `1e5000|0` are `+inf.0` in a stage0
+  build and `0.0` in a stage1 build; `1e2000|0` is `0.0` in both. Only
+  a width of 0 on such an exponent is affected.
+- **A polar literal with a general angle** (ledger R131). Chez's reader
+  takes the C library's `sin` and `cos`, and goeteia's reader its own
+  (`docs/limits.md`, "Trigonometric accuracy"), so `1@2` has the
+  imaginary part 0.9092974268256817 in a stage0 build and
+  0.9092974268256551 in a stage1 build, and `1@0.0` has the real part
+  1.0 and 0.9999999999939766. A polar literal with an exact zero angle
+  (`1@0` is 1 in both), an exact zero magnitude, or an infinite or NaN
+  angle gives the same constant in both.
+
 ## What breaks it
 
 Ordered by how often it will actually happen.

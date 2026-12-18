@@ -472,6 +472,35 @@ the same constant on both. Making them all agree would need `sin` and
 `cos` equal to the build machine's C library bit for bit; the host's
 own `Math.sin` is not either.
 
+## `magnitude`
+
+`magnitude` answers as Chez does (since ledger R129), with one
+difference in the last bit.
+
+- **A real** gives its absolute value with its exactness:
+  `(magnitude -5)` is 5, `(magnitude -7/3)` is 7/3, and an exact
+  `-2^1100` gives the exact `2^1100`. A flonum gives its `flabs`, so
+  `(magnitude -0.0)` is 0.0.
+- **An exact non-real** gives the exact root when the sum of the
+  squares of its parts is the square of a rational: `(magnitude 3+4i)`
+  is 5 and `(magnitude 3/5+4/5i)` is 1. Otherwise it gives the inexact
+  root, taken after an exact scaling by a power of four, so it does not
+  overflow or underflow before the answer does: `1+i` gives
+  1.4142135623730951, and the exact `2^600+2^600i` gives
+  5.8683011947898095e180.
+- **An inexact complex** is scaled by a power of two when its larger
+  part is past 2^500 or below 2^-500, so `1e200+1e200i` gives
+  1.414213562373095e200 and `1e-200+1e-200i` gives
+  1.414213562373095e-200. An infinite part gives `+inf.0`, even beside
+  a NaN; otherwise a NaN part gives `+nan.0`.
+- **The last bit can differ from Chez's.** Chez's answer for an inexact
+  complex is the C library's `hypot`, and this one is computed in IEEE
+  operations, so it is the same on both targets. On 8008 sampled pairs
+  the two differ by one unit in the last place on 17; on 7 of those it
+  is this answer that is correctly rounded, and on 10 Chez's.
+- An argument that is not a number is refused with `&assertion`, who
+  `magnitude`, the argument as the irritant.
+
 ## Exponent syntax: fixed, and the hint that named it is gone
 
 This entry described a real limitation and no longer does. The
