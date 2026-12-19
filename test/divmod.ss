@@ -103,10 +103,12 @@
 (check "mod0 by 0" (raises? (lambda () (mod0 5 0))))
 ;; the three flonum cases are the red evidence for the contract: drop
 ;; the exact-integer gate and they go green-through, answering a
-;; number.  The ratio case covers the contract's surface but is NOT
-;; red evidence -- without the gate it still raises, from the generic
-;; quotient's own "unsupported operand combination".
-(check "div flonum n" (raises? (lambda () (div 3.5 2))))
+;; number.  Each is an integral flonum, since quotient and remainder
+;; refuse a non-integral one by themselves (ledger R140).  The ratio
+;; case covers the contract's surface but is NOT red evidence --
+;; without the gate it still raises, from the generic quotient's own
+;; check that its arguments are integers.
+(check "div flonum n" (raises? (lambda () (div 3.0 2))))
 (check "mod flonum d" (raises? (lambda () (mod 7 2.0))))
 (check "mod0 flonum" (raises? (lambda () (mod0 1.0 2))))
 (check "div0 ratio" (raises? (lambda () (div0 (/ 1 2) 2))))

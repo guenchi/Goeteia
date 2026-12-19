@@ -3666,15 +3666,30 @@
 ;; raise for it, where fl/ would answer an infinity or a NaN
 (define ($zero-divisor? b who)
   (if (flonum? b) (fl=? b (fixnum->flonum 0)) ($eq2 b 0 who)))
+;; R6RS gives quotient and remainder integers only.  A flonum, or an
+;; argument of any other kind, is checked first: one that is not an
+;; integer (7.5, an infinity, a NaN, 1/2, a complex number, a non-number)
+;; is refused with that argument as the irritant, the dividend first, and
+;; a zero divisor with the zero as the irritant (ledger R140).  Two exact
+;; integers keep their own path.
+(define ($division-arguments who a b)
+  (unless (integer? a) (assertion-violation who "not an integer" a))
+  (unless (integer? b) (assertion-violation who "not an integer" b))
+  (when ($zero-divisor? b who) (assertion-violation who "division by zero" b)))
+;; quotient of a flonum is the truncation of the rounded division, as
+;; Chez's: past 2^53 it need not be the exact quotient
 (define ($quot2 a b)
   (cond
    ((or (flonum? a) (flonum? b))
-    (when ($zero-divisor? b 'quotient) (assertion-violation 'quotient "division by zero"))
+    ($division-arguments 'quotient a b)
     (fltruncate (fl/ ($->fl a 'quotient "not a number") ($->fl b 'quotient "not a number"))))
    ((and (integer? a) (integer? b))
-    (when ($eq2 b 0 'quotient) (assertion-violation 'quotient "division by zero"))
+    (when ($eq2 b 0 'quotient)
+      (assertion-violation 'quotient "division by zero" b))
     ($bn-quot2 a b))
-   (else (assertion-violation 'quotient "unsupported operand combination"))))
+   (else
+    ($division-arguments 'quotient a b)
+    (assertion-violation 'quotient "unsupported operand combination"))))
 (%target-case
  (js)
  (wasm
@@ -3686,17 +3701,22 @@
                (qr ($mag-divmod (%bignum-limbs ba) (%bignum-limbs bb))))
           ($bn-norm (if (= (%bignum-sign ba) (%bignum-sign bb)) 0 1)
                     (car qr)))))))
+;; remainder of a flonum is computed on the exact values, which an
+;; integral double has, and made inexact: it is exact past 2^53, where a
+;; division in doubles rounds (ledger R139), and a zero remainder is 0.0
+;; whatever the signs, as Chez's
 (define ($rem2 a b)
   (cond
    ((or (flonum? a) (flonum? b))
-    (when ($zero-divisor? b 'remainder) (assertion-violation 'remainder "division by zero"))
-    (let ((q (fltruncate (fl/ ($->fl a 'remainder "not a number")
-                              ($->fl b 'remainder "not a number")))))
-      (fl- ($->fl a 'remainder "not a number") (fl* q ($->fl b 'remainder "not a number")))))
+    ($division-arguments 'remainder a b)
+    (inexact ($rem2 (exact a) (exact b))))
    ((and (integer? a) (integer? b))
-    (when ($eq2 b 0 'remainder) (assertion-violation 'remainder "division by zero"))
+    (when ($eq2 b 0 'remainder)
+      (assertion-violation 'remainder "division by zero" b))
     ($bn-rem2 a b))
-   (else (assertion-violation 'remainder "unsupported operand combination"))))
+   (else
+    ($division-arguments 'remainder a b)
+    (assertion-violation 'remainder "unsupported operand combination"))))
 (%target-case
  (js)
  (wasm
@@ -5640,12 +5660,25 @@
   (if (fl<? d 0.0)
       (fl* -1.0 (flfloor (fl/ x (fl* -1.0 d))))
       (flfloor (fl/ x d))))
-(define (fldiv x d) ($fldiv x d))
-(define (flmod x d) (fl- x (fl* d ($fldiv x d))))
+;; The flonum division family takes flonums only, and checks both at
+;; entry under its own name (ledger R141): an exact argument reached the
+;; fl operations below, which on wasm trap and on js throw, with no
+;; condition to catch.
+(define ($fl-division-arguments who x d)
+  (unless (flonum? x) (assertion-violation who "not a flonum" x))
+  (unless (flonum? d) (assertion-violation who "not a flonum" d)))
+(define (fldiv x d) ($fl-division-arguments 'fldiv x d) ($fldiv x d))
+(define (flmod x d)
+  ($fl-division-arguments 'flmod x d)
+  (fl- x (fl* d ($fldiv x d))))
 (define (fldiv-and-mod x d)
+  ($fl-division-arguments 'fldiv-and-mod x d)
   (let ((q ($fldiv x d)))
     (values q (fl- x (fl* d q)))))
 (define (fldiv0-and-mod0 x d)
+  ($fl-division-arguments 'fldiv0-and-mod0 x d)
+  ($fldiv0-and-mod0 x d))
+(define ($fldiv0-and-mod0 x d)
   (let* ((q ($fldiv x d))
          (m (fl- x (fl* d q)))
          (ad (flabs d)))
@@ -5653,9 +5686,11 @@
         (values q m)
         (values (if (fl<? d 0.0) (fl- q 1.0) (fl+ q 1.0)) (fl- m ad)))))
 (define (fldiv0 x d)
-  (call-with-values (lambda () (fldiv0-and-mod0 x d)) (lambda (q m) q)))
+  ($fl-division-arguments 'fldiv0 x d)
+  (call-with-values (lambda () ($fldiv0-and-mod0 x d)) (lambda (q m) q)))
 (define (flmod0 x d)
-  (call-with-values (lambda () (fldiv0-and-mod0 x d)) (lambda (q m) m)))
+  ($fl-division-arguments 'flmod0 x d)
+  (call-with-values (lambda () ($fldiv0-and-mod0 x d)) (lambda (q m) m)))
 
 ;; A zero is its own numerator (keeping its sign), and an infinity's
 ;; denominator is 1.0; a NaN answers itself for both.

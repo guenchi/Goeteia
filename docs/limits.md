@@ -265,9 +265,11 @@ normalisation and title case.
 
 `div`, `mod`, `div0` and `mod0` are present but accept **exact
 integers only** — deliberately narrower than R6RS, which defines them
-over the reals.  A flonum, a ratio or a zero divisor raises.  There is
-no `modulo`: `mod` is the floored operation and answers in `[0,|d|)`,
-so it differs from R5RS `modulo` whenever the divisor is negative
+over the reals (ledger R143).  A flonum, a ratio or a zero divisor
+raises.  There is no `modulo` (ledger R142): a program that uses it
+does not compile.  `mod` is the floored operation and answers in
+`[0,|d|)`, so it differs from R5RS `modulo` whenever the divisor
+is negative
 (`(modulo 7 -2)` is `-1`; `(mod 7 -2)` is `1`).  There is no `expt`
 either — write the literal, or build it by multiplication.
 
@@ -528,17 +530,32 @@ the exact one, and so does this.
 `(abs -0.0)` is 0.0 (since ledger R133), as in Chez, and so is
 `(gcd -0.0 -0.0)`; every other answer of `abs` is as before.
 
-## `remainder` of large flonums
+## `quotient` and `remainder` of flonums
 
-`remainder` of two numbers when either is a flonum is computed in
-doubles as a - trunc(a/b) * b, so once |a/b| is past 2^53 the product
-rounds back to a and the answer is wrong (ledger R139):
-`(remainder 1e20 3.0)` is 0.0 here and 1.0 in Chez, `(remainder 1e22
-7.0)` is 0.0 against 4.0, and `(remainder 1e300 1e200)` is 0.0 against
-8.009687761905915e199. With a small quotient it agrees:
-`(remainder 7.0 2.0)` is 1.0 on both. `quotient`, `modulo` and the
-`div` family on flonums have not been measured yet. `gcd` and `lcm` do
-not use it: they compute on the exact values of their arguments, so
+`remainder` with a flonum argument is computed on the arguments' exact
+values and made inexact (since ledger R139), so it is exact however
+large the quotient: `(remainder 1e20 3.0)` is 1.0, `(remainder 1e22
+7.0)` is 4.0 and `(remainder 1e300 1e200)` is 8.009687761905915e199,
+as in Chez. A zero remainder is 0.0 whatever the signs.
+
+`quotient` of a flonum is the truncation of the rounded division, as
+Chez's: `(quotient 1e20 3.0)` is 3.333333333333333e19, which is not the
+exact quotient, so past 2^53 q b + r need not equal the dividend.
+
+Both take integers only (since ledger R140). An argument that is not
+an integer, such as `7.5`, an infinity, a NaN, `1/2`, a complex number
+or a non-number, is refused with `&assertion`, who `quotient` or
+`remainder`, that argument as the irritant, the dividend checked first.
+A zero divisor, exact or inexact, is refused with the zero as the
+irritant.
+
+The flonum division family, `fldiv`, `flmod`, `fldiv0`, `flmod0`,
+`fldiv-and-mod` and `fldiv0-and-mod0`, takes flonums only (since ledger
+R141). An exact argument is refused with `&assertion`, who the
+procedure, the first argument that is not a flonum as the irritant;
+it used to end the program.
+
+`gcd` and `lcm` compute on the exact values of their arguments, so
 `(gcd 1e300 1e200)` is 2^613 as a double, as in Chez.
 
 ## Exponent syntax: fixed, and the hint that named it is gone
