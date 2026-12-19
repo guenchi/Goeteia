@@ -245,7 +245,8 @@ Fixnums are unboxed 30-bit signed integers: roughly `[-2^29, 2^29)` (specificall
 
 The full tower is implemented. Arithmetic contagion runs
 complex ⊃ flonum ⊃ ratio ⊃ integer: `(+ 1/2 0.5)` → `1.0`,
-`(* 2 1/3)` → `2/3`, `(sqrt -1)` → `0+1.0i`,
+`(* 2 1/3)` → `2/3`, `(sqrt -2)` → `0.0+1.4142135623730951i`,
+while an exact square keeps an exact root, `(sqrt -4)` → `0+2i`,
 `(make-rectangular 1 2)` → `1+2i`.
 
 ### Float Arithmetic
