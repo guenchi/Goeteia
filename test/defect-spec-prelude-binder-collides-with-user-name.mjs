@@ -1,7 +1,7 @@
 // The same fault as test/defect-spec-candidate-by-name.mjs, reached
 // from ordinary code: a program does not have to write a let binding
 // of its own function's name, because the prelude already has one.
-// src/prelude.ss binds (g (gcd n d)) inside a let, and spec-scan --
+// src/prelude.ss binds (g ($gcd2 n d)) inside a let, and spec-scan --
 // a flat walk with no knowledge of binding forms -- records that pair
 // as a call to whatever top-level function is named g.  A user's
 // self-recursive g, called with flonums everywhere, therefore

@@ -7,7 +7,7 @@
 ;;     underflow on the way.
 ;;   An exact negative rational gives the root of its absolute value times i, exact when that root is exact.
 ;;   A flonum is unchanged.  A non-number raises &assertion, who sqrt.
-;;   abs of a flonum is its flabs, so (abs -0.0) is 0.0, and so is (gcd -0.0 -0.0).
+;;   (abs -0.0) is 0.0, and so is (gcd -0.0 -0.0).
 ;;
 ;; Every expected answer is Chez 10.1.0's (cells-r1/probes/derive.chez.out in the M70 archive).  An exact or complex
 ;; answer is compared as goeteia writes the value Chez answers, built here with exact arithmetic or make-rectangular,

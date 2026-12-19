@@ -4500,20 +4500,57 @@
 
 ;; ---- rationals ----
 
-(define (gcd a b)
+;; The gcd of two exact integers, for $make-rat and for the folds below.
+;; This is gcd's former body under another name: its arguments are exact
+;; integers already, so it pays no check and builds no argument list.
+(define ($gcd2 a b)
   (let loop ((a (abs a)) (b (abs b)))
     (if ($eq2 b 0 'gcd) a (loop b (remainder a b)))))
-(define (lcm a b)
-  (if (or ($eq2 a 0 'lcm) ($eq2 b 0 'lcm))
-      0
-      (abs (* (quotient a (gcd a b)) b))))
+
+;; R6RS gcd and lcm take any number of integers (ledger R137): (gcd) is 0
+;; and (lcm) is 1, and more arguments fold left to right.  Every argument
+;; is checked first, so a non-integer is refused with who gcd or lcm
+;; before anything is computed (ledger R138); an infinity or a NaN used
+;; to send gcd's loop round forever on a NaN remainder.  The answer is
+;; computed on the exact values, which a double that is an integer has,
+;; and made inexact when any argument is, as Chez answers; so flonum
+;; remainder, which is wrong past 2^53 (ledger R139), is never used.
+(define (gcd . ns)
+  ($integer-arguments 'gcd ns)
+  (let loop ((g 0) (l ns))
+    (if (null? l)
+        (if ($any-inexact? ns) (inexact g) g)
+        (loop ($gcd2 g (exact (car l))) (cdr l)))))
+
+;; lcm of a zero is 0, or 0.0 when any argument is inexact (ledger R136);
+;; otherwise the fold of |a b| / gcd(a, b) on the exact values
+(define (lcm . ns)
+  ($integer-arguments 'lcm ns)
+  (let ((m (let loop ((m 1) (l ns))
+             (if (null? l)
+                 m
+                 (let ((b (exact (car l))))
+                   (if (eqv? b 0)
+                       0
+                       (loop (abs (* (quotient m ($gcd2 m b)) b))
+                             (cdr l))))))))
+    (if ($any-inexact? ns) (inexact m) m)))
+
+(define ($integer-arguments who ns)
+  (let loop ((l ns))
+    (unless (null? l)
+      (unless (integer? (car l))
+        (assertion-violation who "not an integer" (car l)))
+      (loop (cdr l)))))
+(define ($any-inexact? ns)
+  (and (pair? ns) (or (inexact? (car ns)) ($any-inexact? (cdr ns)))))
 
 (define ($make-rat n d)
   (when ($eq2 d 0 '/) (assertion-violation '/ "division by zero"))
   (let* ((neg (if (< d 0) (not (< n 0)) (< n 0)))
          (n (abs n))
          (d (abs d))
-         (g (gcd n d))
+         (g ($gcd2 n d))
          (n (quotient n g))
          (d (quotient d g))
          (n (if neg (- 0 n) n)))

@@ -528,6 +528,19 @@ the exact one, and so does this.
 `(abs -0.0)` is 0.0 (since ledger R133), as in Chez, and so is
 `(gcd -0.0 -0.0)`; every other answer of `abs` is as before.
 
+## `remainder` of large flonums
+
+`remainder` of two numbers when either is a flonum is computed in
+doubles as a - trunc(a/b) * b, so once |a/b| is past 2^53 the product
+rounds back to a and the answer is wrong (ledger R139):
+`(remainder 1e20 3.0)` is 0.0 here and 1.0 in Chez, `(remainder 1e22
+7.0)` is 0.0 against 4.0, and `(remainder 1e300 1e200)` is 0.0 against
+8.009687761905915e199. With a small quotient it agrees:
+`(remainder 7.0 2.0)` is 1.0 on both. `quotient`, `modulo` and the
+`div` family on flonums have not been measured yet. `gcd` and `lcm` do
+not use it: they compute on the exact values of their arguments, so
+`(gcd 1e300 1e200)` is 2^613 as a double, as in Chez.
+
 ## Exponent syntax: fixed, and the hint that named it is gone
 
 This entry described a real limitation and no longer does. The
