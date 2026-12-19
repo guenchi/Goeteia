@@ -501,6 +501,33 @@ difference in the last bit.
 - An argument that is not a number is refused with `&assertion`, who
   `magnitude`, the argument as the irritant.
 
+## `sqrt` and `abs`
+
+`sqrt` of an exact rational gives the exact root when there is one, as
+Chez does (since ledger R132): `(sqrt 25)` is 5, `(sqrt 4/9)` is 2/3,
+`(sqrt 2^1200)` is the exact 2^600, and `(sqrt -4)` is the exact
+`+2i`. R6RS allows an inexact answer for an exact argument; Chez gives
+the exact one, and so does this.
+
+- **Otherwise the root is inexact**, taken after an exact scaling by a
+  power of four, as `magnitude` takes it, so an exact argument
+  overflows or underflows only when its root does: 2^1201 gives
+  5.8683011947898095e180 and -2^1201 gives
+  0.0+5.8683011947898095e180i, where both gave an infinity before.
+- **The last bit can differ from Chez's.** Chez converts a small
+  argument to a double and takes its root, as this does after the
+  scaling, but rounds the root of a big integer correctly. On 500
+  sampled integers below 2^1500 the two differ by one unit in the last
+  place on 68, and over 3400 sampled exact values they agree on 3106.
+- **A flonum** is as before: `(sqrt 2.0)` is 1.4142135623730951 and
+  `(sqrt -4.0)` is 0.0+2.0i.
+- **A non-real argument is refused** with `&assertion`, who `sqrt`
+  (ledger R135), where R6RS defines the principal root and Chez answers
+  `(sqrt 3+4i)` with 2+i.
+
+`(abs -0.0)` is 0.0 (since ledger R133), as in Chez, and so is
+`(gcd -0.0 -0.0)`; every other answer of `abs` is as before.
+
 ## Exponent syntax: fixed, and the hint that named it is gone
 
 This entry described a real limitation and no longer does. The

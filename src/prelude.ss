@@ -3054,7 +3054,15 @@
   (unless ($ht-mutable? ht)
     (assertion-violation who "the hashtable is immutable" ht)))
 
-(define (abs n) (if (%lt n 0 'abs) (- 0 n) n))
+;; The (+ n 0) is there only to drop a negative zero's sign: -0.0 + 0
+;; is 0.0, as Chez's (abs -0.0) is (ledger R133), and an exact n comes
+;; back unchanged.  The body is kept under $inline-cap (src/compiler.ss)
+;; so abs stays inlined on the hash and division paths; a flonum? test
+;; with flabs would push it over.  If an optimization ever folds
+;; (+ n 0) to n, the (abs -0.0) row of
+;; test/sqrt-keeps-exact-roots-and-abs-drops-the-zero-sign.ss fails, as
+;; it should.
+(define (abs n) (if (%lt n 0 'abs) (- 0 n) (+ n 0)))
 (define (string-hash s) ($sh s 0 7))
 ;; Preserve (31*h + c) modulo 2^29-1 without promoting the product
 ;; to a bignum. Fold 32*h at bit 29, then subtract h. Every intermediate
@@ -3856,10 +3864,19 @@
    ((flonum? x) (fltruncate x))
    ((%ratio? x) (quotient (%ratio-num x) (%ratio-den x)))
    (else x)))
+;; An exact rational keeps its exact root where there is one, as in
+;; Chez (ledger R132): (sqrt 25) is 5 and (sqrt -4) is +2i.  Otherwise
+;; its root is inexact, taken by $sqrt-exact->fl's scaling, so an exact
+;; argument leaves the double range only when its root does.  A flonum
+;; and a non-real take the two arms below as before; a non-real is
+;; refused (ledger R135).
 (define (sqrt x)
-  (if (and (real? x) (< x 0))
-      ($cx 0 (flsqrt ($->fl (- 0 x) 'sqrt "not a number")))
-      (flsqrt ($->fl x 'sqrt "not a number"))))
+  (cond
+   ((or (fixnum? x) (%bignum? x) (%ratio? x))
+    (if (< x 0) ($cx 0 ($sqrt-exact (- 0 x))) ($sqrt-exact x)))
+   ((and (real? x) (< x 0))
+    ($cx 0 (flsqrt ($->fl (- 0 x) 'sqrt "not a number"))))
+   (else (flsqrt ($->fl x 'sqrt "not a number")))))
 
 ;; ---- R6RS division: div/mod floor the remainder into [0, |d|),
 ;; div0/mod0 center it in [-|d|/2, |d|/2).  Exact integers only --
@@ -4555,12 +4572,12 @@
    ((flonum? x) (flabs x))
    ((real? x) (abs x))
    ((flonum? (real-part x)) ($magnitude-fl (real-part x) (imag-part x)))
-   (else ($magnitude-exact (+ (* (real-part x) (real-part x))
-                              (* (imag-part x) (imag-part x)))))))
+   (else ($sqrt-exact (+ (* (real-part x) (real-part x))
+                         (* (imag-part x) (imag-part x)))))))
 
-;; s > 0, exact: the exact root when s's numerator and denominator are
-;; both squares, else the inexact one
-(define ($magnitude-exact s)
+;; s >= 0, exact: the exact root when s's numerator and denominator are
+;; both squares, else the inexact one; for sqrt and magnitude
+(define ($sqrt-exact s)
   (call-with-values (lambda () (exact-integer-sqrt (numerator s)))
     (lambda (rn en)
       (call-with-values (lambda () (exact-integer-sqrt (denominator s)))
@@ -4582,7 +4599,8 @@
                 (* s (bitwise-arithmetic-shift 1 (* -2 k)))
                 (/ s (bitwise-arithmetic-shift 1 (* 2 k)))))
          (k1 (quotient k 2)))
-    (fl* (fl* (flsqrt ($->fl t 'magnitude "not a number")) ($pow2->fl k1))
+    (fl* (fl* (flsqrt ($->fl t '$sqrt-exact->fl "not a number"))
+              ($pow2->fl k1))
          ($pow2->fl (- k k1)))))
 
 ;; 2^j as a flonum, for j a double's exponents reach
