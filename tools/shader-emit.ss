@@ -19,7 +19,8 @@
 (import (rnrs) (gfx glsl) (gfx surface)
         (gfx fx) (gfx ibl) (gfx post) (gfx sprite) (gfx scene)
         (gfx mat) (gfx lod) (gfx srgb)
-        (gfx gltf) (gfx mesh) (gfx particles))
+        (gfx gltf) (gfx mesh) (gfx particles)
+        (gfx gtao) (gfx shafts) (gfx waves))
 
 (define (render dialect forms)
   (cond ((not forms) "")
@@ -78,6 +79,8 @@
 (emit! "fx" (fx-quad-shaders))
 (emit! "ibl" (ibl-shaders))
 (emit! "post" (post-shaders))
+(emit! "gtao" (gtao-shaders))
+(emit! "shafts" (shafts-shaders))
 (emit! "sprite" (sprite-shaders))
 (emit! "scene" (scene-shaders))
 (emit! "gltf" (gltf-shaders))
@@ -91,6 +94,13 @@
                                       (vec2 (fl 3) (fl 4)) (fl 1))
                         (dither_threshold gl_FragCoord.xy)
                         (fl 1)))
+;; two waves are the fewest make-waves takes; wave_seen is called by the
+;; other three, with a footprint that puts one wave on its fading slope
+(emit-functions! "waves" (waves-shader-functions (make-waves 2 0.2 2.0 0.02 0.5 1.0))
+                 '(vec4 (wave_slope gl_FragCoord.xy (fl 1 5) "0.06")
+                        (dot (wave_curvature gl_FragCoord.xy (fl 1 5) "0.06")
+                             (vec3 (fl 1) (fl 2) (fl 3)))
+                        (caustic_light gl_FragCoord.xy (fl 0 8) (fl 1 5) "0.06")))
 ;; Distinct arguments per curve, none at a fixed point: channels below
 ;; and above the knee for Reinhard and Narkowicz's fit, a saturated
 ;; colour for Hill's (it is the case its output matrix handles
