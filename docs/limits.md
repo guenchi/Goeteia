@@ -523,9 +523,48 @@ the exact one, and so does this.
   place on 68, and over 3400 sampled exact values they agree on 3106.
 - **A flonum** is as before: `(sqrt 2.0)` is 1.4142135623730951 and
   `(sqrt -4.0)` is 0.0+2.0i.
-- **A non-real argument is refused** with `&assertion`, who `sqrt`
-  (ledger R135), where R6RS defines the principal root and Chez answers
-  `(sqrt 3+4i)` with 2+i.
+- **A non-real argument gives the principal root** (since ledger R135;
+  it was refused before): `(sqrt 3+4i)` is 2+i.
+
+The root of a non-real, in detail. A unit of a flonum is the distance
+between the doubles of its binade, and 2^-1074 for a subnormal or a
+zero.
+
+- **An exact argument** that is the square of an exact complex has that
+  root, exact, at any size. Any other has an inexact root, each part
+  within 0.86 of a unit of the true part, or 0.93 for a part at or below
+  2^-1022. The argument is never converted to flonums first, so a part
+  is `+inf.0` or `-inf.0` only when its true value is past the largest
+  double or within a unit of it, and a small part beside a huge one is
+  kept: -10^400+i gives 5e-201+1e200i.
+- **An inexact argument** is answered in IEEE operations only, so wasm
+  and js agree, and no finite argument overflows. The real part is
+  within 3 units of the true part and the imaginary part within 4; when
+  the argument's real part is below 0.0 it is the other way round. These
+  are bounds for every argument; on 12,000,000 sampled ones the largest
+  errors were 1.46 and 2.34 units.
+- **Signs.** For an argument with no NaN part, the real part of the root
+  never has its sign bit set, and the imaginary part has the sign bit of
+  the argument's imaginary part, a negative zero included:
+  `(sqrt -4.0+0.0i)` is 0.0+2.0i and `(sqrt -4.0-0.0i)` is 0.0-2.0i.
+- **Zeros, infinities and NaNs** follow C99 (G.6.4.2). An infinite
+  imaginary part answers an infinite real part even beside a NaN, and no
+  sign or payload of a NaN in an answer is promised.
+- **On the real axis** the two arms agree: for a flonum x other than a
+  zero and a NaN, `(sqrt (make-rectangular x 0.0))` has the parts
+  `(flsqrt (flabs x))` and 0.0, in the order the sign of x gives.
+- **Against Chez.** The exactness of the answer is the same wherever
+  Chez answers. The last digits of an inexact answer can differ:
+  `(sqrt +2.0i)` is 1.0+1.0i here and
+  1.0000000000000002+0.9999999999999998i in Chez, and 3,752,142 of the
+  12,000,000 sampled inexact arguments differ. Of 540,000 sampled exact
+  arguments Chez raises an error on 30, and it can lose the small part
+  of a root: for -10^400+i it gives 0.0+1e200i.
+- **Cost.** Exact arithmetic on big operands is slow on wasm (ledger
+  R146), and the root of an exact non-real inherits it, as `magnitude`
+  does: with integer parts of 1500 bits a call took about 2 s, and with
+  rational parts whose numerators and denominators have 1500 bits, the
+  worst case measured, one call took 32 s.
 
 `(abs -0.0)` is 0.0 (since ledger R133), as in Chez, and so is
 `(gcd -0.0 -0.0)`; every other answer of `abs` is as before.

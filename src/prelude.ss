@@ -3887,13 +3887,19 @@
 ;; An exact rational keeps its exact root where there is one, as in
 ;; Chez (ledger R132): (sqrt 25) is 5 and (sqrt -4) is +2i.  Otherwise
 ;; its root is inexact, taken by $sqrt-exact->fl's scaling, so an exact
-;; argument leaves the double range only when its root does.  A flonum
-;; and a non-real take the two arms below as before; a non-real is
-;; refused (ledger R135).
+;; argument leaves the double range only when its root does.  A
+;; non-real gives the principal root (ledger R135): an inexact one goes
+;; to $sqrt-complex-fl and an exact one to $sqrt-complex-exact.  $cx
+;; makes inexactness contagious across the parts, so the real part's
+;; kind is the other's too.
 (define (sqrt x)
   (cond
    ((or (fixnum? x) (%bignum? x) (%ratio? x))
     (if (< x 0) ($cx 0 ($sqrt-exact (- 0 x))) ($sqrt-exact x)))
+   ((%complex? x)
+    (if (flonum? (%cx-re x))
+        ($sqrt-complex-fl (%cx-re x) (%cx-im x))
+        ($sqrt-complex-exact (%cx-re x) (%cx-im x))))
    ((and (real? x) (< x 0))
     ($cx 0 (flsqrt ($->fl (- 0 x) 'sqrt "not a number"))))
    (else (flsqrt ($->fl x 'sqrt "not a number")))))
@@ -4633,15 +4639,19 @@
                          (* (imag-part x) (imag-part x)))))))
 
 ;; s >= 0, exact: the exact root when s's numerator and denominator are
-;; both squares, else the inexact one; for sqrt and magnitude
-(define ($sqrt-exact s)
+;; both squares, else #f
+(define ($exact-root s)
   (call-with-values (lambda () (exact-integer-sqrt (numerator s)))
     (lambda (rn en)
       (call-with-values (lambda () (exact-integer-sqrt (denominator s)))
         (lambda (rd ed)
-          (if (and (eqv? en 0) (eqv? ed 0))
-              (/ rn rd)
-              ($sqrt-exact->fl s)))))))
+          (if (and (eqv? en 0) (eqv? ed 0)) (/ rn rd) #f))))))
+
+;; s >= 0, exact: the exact root where there is one, else the inexact
+;; one; for sqrt and magnitude
+(define ($sqrt-exact s)
+  (let ((r ($exact-root s)))
+    (if r r ($sqrt-exact->fl s))))
 
 ;; The square root of an exact s > 0 as a flonum.  s is divided by 4^k,
 ;; exactly, so that the quotient lies in [1/4, 4) and converts in one
@@ -4690,6 +4700,105 @@
           (fl* ($root-of-squares (fl* a $2^600) (fl* b $2^600)) $2^-600))
          (else ($root-of-squares a b))))))))
 (define ($root-of-squares a b) (flsqrt (fl+ (fl* a a) (fl* b b))))
+
+;; ---- the square root of a non-real (ledger R135) ----
+;;
+;; The principal root, with the cut along the negative real axis and the
+;; sign of a zero imaginary part picking its side.
+
+;; the sign bit of a finite y; a negative zero has it, so (fl<? y 0.0)
+;; would not do
+(define ($fl-sign-bit? y) (fl<? (fl/ 1.0 y) 0.0))
+
+;; sqrt((a + |a+bi|) / 2) for a, b >= 0, the larger from 2^-500 to
+;; 2^500, so that its square neither overflows nor is subnormal
+(define ($sqrt-half-sum a b)
+  (flsqrt (fl* 0.5 (fl+ a ($root-of-squares a b)))))
+
+;; The root of x+yi for flonums.  The rows for infinities, NaNs and two
+;; zeros are C99's (G.6.4.2), tried in this order: an infinite y answers
+;; before a NaN x.  For the rest, with a = |x| and b = |y|, t is
+;; sqrt((a + |x+yi|) / 2), a sum in which nothing cancels, and the other
+;; part is the quotient b / 2t.  a and b are scaled by a power of four
+;; when the larger is past 2^500 or below 2^-500, so no square overflows
+;; and the larger one is normal; the smaller can underflow, with an
+;; error below 2^-20 of a unit of the sum.  t is scaled back by the
+;; scale's root, and the quotient takes the unscaled b, whose scaled
+;; value could have lost bits.  Every step is exact or one IEEE
+;; operation, so wasm and js agree.
+(define $2^300 2.037035976334486e90)
+(define $2^-300 4.909093465297727e-91)
+(define ($sqrt-complex-fl x y)
+  (cond
+   ((fl=? (flabs y) +inf.0) ($cx +inf.0 y))
+   ((not (fl=? x x)) ($cx +nan.0 +nan.0))
+   ((fl=? x +inf.0) ($cx +inf.0 (fl* 0.0 y)))
+   ((fl=? x -inf.0)
+    (cond ((not (fl=? y y)) ($cx +nan.0 +inf.0))
+          (($fl-sign-bit? y) ($cx 0.0 -inf.0))
+          (else ($cx 0.0 +inf.0))))
+   ((not (fl=? y y)) ($cx +nan.0 +nan.0))
+   ((and (fl=? x 0.0) (fl=? y 0.0)) ($cx 0.0 y))
+   (else
+    (let* ((a (flabs x))
+           (b (flabs y))
+           (m (if (fl<? a b) b a))
+           (t (cond
+               ((fl<? $2^500 m)
+                (fl* ($sqrt-half-sum (fl* a $2^-600) (fl* b $2^-600)) $2^300))
+               ((fl<? m $2^-500)
+                (fl* ($sqrt-half-sum (fl* a $2^600) (fl* b $2^600)) $2^-300))
+               (else ($sqrt-half-sum a b)))))
+      (if (fl<? x 0.0)
+          ($cx (fl/ b (fl* 2.0 t)) (if ($fl-sign-bit? y) (fl* -1.0 t) t))
+          ($cx t (fl/ y (fl* 2.0 t))))))))
+
+;; The root of a+bi for exact a and b, b not 0.  With r = |a+bi| its
+;; parts squared are (r + a) / 2 and (r - a) / 2.  The root is exact when
+;; r and the root of (r + a) / 2 both are.  Otherwise both parts are
+;; inexact, and a and b are never converted themselves, so a part
+;; leaves the double range only when its true value does.
+;;
+;; When r is irrational a rational just below it stands in for it.  The
+;; square of the larger part, h, is then a sum of two terms that are not
+;; negative, and the other's is b^2 / 4h, so neither is a difference of
+;; close values.  h is an approximation there, and it can be a square
+;; although a+bi has no exact root (9092137/2^59 + i), so this arm never
+;; asks for its exact root.
+(define ($sqrt-complex-exact a b)
+  (let* ((s (+ (* a a) (* b b)))
+         (r ($exact-root s)))
+    (if r
+        (let* ((h (/ (+ r a) 2))
+               (u ($exact-root h)))
+          (if u
+              ($cx u (/ b (* 2 u)))
+              ($sqrt-parts h (/ (- r a) 2) b)))
+        (let* ((h (/ (+ ($exact-root-below s) (abs a)) 2))
+               (g (/ (* b b) (* 4 h))))
+          (if (< a 0) ($sqrt-parts g h b) ($sqrt-parts h g b))))))
+
+;; the inexact root whose parts have the exact squares u2 and v2, the
+;; imaginary one with b's sign
+(define ($sqrt-parts u2 v2 b)
+  (let ((u ($sqrt-exact->fl u2)) (v ($sqrt-exact->fl v2)))
+    ($cx u (if (< b 0) (fl* -1.0 v) v))))
+
+;; A rational at or below sqrt(s), by less than sqrt(s) / 2^63, for an
+;; exact s > 0: floor(sqrt(floor(s 4^m))) / 2^m, with m the least integer
+;; that gives the integer root 64 bits for any s of this bit length.  m
+;; is negative for a large s, and the shift right takes its ceiling.
+(define ($exact-root-below s)
+  (let* ((p (numerator s))
+         (q (denominator s))
+         (d (- 127 (- ($int-bitlen p) ($int-bitlen q))))
+         (m (bitwise-arithmetic-shift-right (+ d 1) 1))
+         (n (if (< m 0)
+                (quotient p (* q ($pow2 (* -2 m))))
+                (quotient (* p ($pow2 (* 2 m))) q))))
+    (call-with-values (lambda () (exact-integer-sqrt n))
+      (lambda (r e)
+        (if (< m 0) (* r ($pow2 (- 0 m))) (/ r ($pow2 m)))))))
 
 ;; ---- file ports ----
 ;;
