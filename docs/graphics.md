@@ -1330,7 +1330,44 @@ exaggerated: beams show where the sun is ahead and something shades part
 of the ray.  `(gfx waves)` gives water normals and the caustic net they
 cast from one spectrum, so the two move together; the caustic follows one
 light path per point, so where paths cross, past the focus, it is an
-approximation.
+approximation.  Focus grows with curvature, and every wave has the same
+slope, so the shortest three or four decide the caustic: a wide band of
+lengths draws a regular honeycomb, many waves of similar length do not.
+
+### Temporal anti-aliasing and upsampling
+
+`(gfx temporal)` draws each frame a fraction of a pixel aside and keeps
+what earlier frames saw.  With equal sizes that is anti-aliasing; with a
+smaller input it recovers detail no single input frame holds.
+
+```scheme
+(define ta (make-temporal w h (quotient (* w 2) 3) (quotient (* h 2) 3)))
+;; per frame
+(define j (temporal-jitter ta))
+(define vp (jitter-projection still-vp (car j) (cdr j)))
+;; draw the scene with vp into color, depth and motion, then
+(cmd-blend! 'off) (cmd-depth! #f)
+(temporal-run! ta color depth motion (m4-inverse still-vp))
+(grade-run! grade (temporal-texture ta) #f 'aces 1.0 w h)
+;; and keep vp: the next frame's vertex shader needs it as the previous one
+```
+
+The scene writes `motion_vector` (from `motion-shader-functions`) to a
+float texture.  Its two clip positions are this frame's vertex under
+`vp`, and the same vertex where it was under the last frame's `vp`; for
+a surface that does not move, only the matrix differs.
+
+Three things decide whether it looks right:
+
+- **The vector must follow what the eye follows.**  Through clear water
+  that is the bed, and in a mirror it is the image, not the surface.
+- **Flowing content without a vector needs a negative reactivity.**
+  Otherwise the input grid appears in it.
+- **Post-processing comes after.**  The filter expects linear radiance,
+  and film grain or a vignette would be accumulated with the scene.
+
+Background keeps no history, so silhouettes against an undrawn sky are
+smoothed within one frame only.
 
 ### `(gfx post)` — two ACES curves
 

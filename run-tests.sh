@@ -630,6 +630,8 @@ run_mjs test/srgb-transfer-on-gpu.mjs
 run_mjs test/tonemap-curves-on-gpu.mjs
 # (gfx gtao), (gfx shafts) and (gfx waves) against closed-form answers
 run_mjs test/ambient-air-waves-on-gpu.mjs
+# (gfx temporal) against the scene its input frames were sampled from
+run_mjs test/temporal-upsampling-on-gpu.mjs
 run_mjs test/gltf-unapplied-maps-are-documented.mjs
 # The multisampled multi render target resolves to what a raw-WebGL2
 # resolve gives in the same context, on two GL implementations.

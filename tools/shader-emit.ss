@@ -20,7 +20,7 @@
         (gfx fx) (gfx ibl) (gfx post) (gfx sprite) (gfx scene)
         (gfx mat) (gfx lod) (gfx srgb)
         (gfx gltf) (gfx mesh) (gfx particles)
-        (gfx gtao) (gfx shafts) (gfx waves))
+        (gfx gtao) (gfx shafts) (gfx waves) (gfx temporal))
 
 (define (render dialect forms)
   (cond ((not forms) "")
@@ -81,6 +81,7 @@
 (emit! "post" (post-shaders))
 (emit! "gtao" (gtao-shaders))
 (emit! "shafts" (shafts-shaders))
+(emit! "temporal" (temporal-shaders))
 (emit! "sprite" (sprite-shaders))
 (emit! "scene" (scene-shaders))
 (emit! "gltf" (gltf-shaders))
@@ -101,6 +102,10 @@
                         (dot (wave_curvature gl_FragCoord.xy (fl 1 5) "0.06")
                              (vec3 (fl 1) (fl 2) (fl 3)))
                         (caustic_light gl_FragCoord.xy (fl 0 8) (fl 1 5) "0.06")))
+(emit-functions! "motion" (motion-shader-functions)
+                 '(vec4 (* (motion_vector (vec4 gl_FragCoord.xy (fl 0) (fl 50))
+                                          (vec4 gl_FragCoord.yx (fl 0) (fl 40)) (fl 0 5))
+                           (fl 1))))
 ;; Distinct arguments per curve, none at a fixed point: channels below
 ;; and above the knee for Reinhard and Narkowicz's fit, a saturated
 ;; colour for Hill's (it is the case its output matrix handles

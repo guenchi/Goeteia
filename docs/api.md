@@ -1057,6 +1057,19 @@ This library answers how much of the target to draw; it does not build the mirro
 - `make-stats` — the performance HUD, built after `fx-init!`: a sprite batch, a 60-frame ring of frame times, and a GPU timer when the browser exposes the extension
 - `stats-draw!` — draw the HUD for this frame -- call it LAST, since it reports the draw count and command bytes accumulated so far and its own commands would otherwise not be counted
 
+## `(gfx temporal)`
+
+- `make-temporal` — temporal anti-aliasing at a given output size from renders of a given input size, which may be smaller: upsampling. An optional last argument is the share of the history in a still pixel (0.82). An input larger than the output is refused
+- `temporal?` — is this a temporal pass?
+- `temporal-jitter` — the clip-space shift for the frame about to be drawn, as a pair; the same answer until `temporal-run!` finishes that frame
+- `temporal-phases` — how many frames the jitter takes to repeat, eight samples for each output pixel
+- `jitter-projection` — a copy of a view-projection that moves the image by a clip-space x and y at every depth
+- `temporal-run!` — mixes a frame into the history. Takes the pass, the texture slots of color, hardware depth and motion, and the inverse of the unjittered view-projection. It leaves its own target bound and changes no blend or depth state: turn both off first
+- `temporal-reset!` — forgets the history, after a cut or a jump of the camera
+- `temporal-texture` — the last finished frame: linear color in rgb, clip w in alpha and 0 for background. The slot alternates, so ask every frame
+- `motion-shader-functions` — `motion_vector(now, before, reactive)`, the value the motion texture holds, from this frame's and the last frame's clip positions, each with its own jitter. A negative reactivity marks content that flows while its vector reports rest
+- `temporal-shaders` — its one fragment shader as `(name dialect vertex-forms fragment-forms)`, `es100`
+
 ## `(gfx uastc)`
 
 - `uastc-block!` — decode one 16-byte UASTC block at `src` into 16 RGBA texels at `dst`, row-major

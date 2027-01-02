@@ -37,7 +37,8 @@
 ;; the second.
 (import (rnrs) (gfx surface) (gfx fx) (gfx ibl) (gfx post) (gfx sprite)
         (gfx scene) (gfx mat) (gfx lod) (gfx gltf) (gfx mesh)
-        (gfx particles) (gfx gtao) (gfx shafts) (gfx waves))
+        (gfx particles) (gfx gtao) (gfx shafts) (gfx waves)
+        (gfx temporal))
 
 ;; A GLSL numeric literal and nothing else: an optional sign, digits,
 ;; an optional fraction, an optional exponent, end of string.
@@ -98,6 +99,8 @@
 (scan-rows "particles" (particles-shaders))
 (scan-rows "gtao" (gtao-shaders))
 (scan-rows "shafts" (shafts-shaders))
+(scan-rows "temporal" (temporal-shaders))
+(walk "motion" (motion-shader-functions))
 (walk "waves" (waves-shader-functions (make-waves 3 0.2 2.0 0.02 0.5 1.0)))
 
 ;; THE CONTROL COMES FIRST, because everything below is satisfied by a
