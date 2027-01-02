@@ -3861,7 +3861,16 @@
               (let ((v ($make-rat ($fl->exact-integer m) k)))
                 (if neg (- 0 v) v))
               (loop (fl* m (fixnum->flonum 2)) (* k 2))))))
-   (else x)))
+   ;; An inexact complex converts part by part (ledger R144); $cx makes
+   ;; both parts flonums or neither, so the real part tells which.  The
+   ;; imaginary part goes first: when neither part has an exact
+   ;; equivalent, it is the one the refusal names.
+   ((and (%complex? x) (flonum? (%cx-re x)))
+    (let ((im (inexact->exact (%cx-im x))))
+      ($cx (inexact->exact (%cx-re x)) im)))
+   ((number? x) x)
+   ;; (exact 'a) used to answer a (ledger R147)
+   (else (assertion-violation 'inexact->exact "not a number" x))))
 (define (exact x) (inexact->exact x))
 ;; A ratio used to be returned unchanged, so (floor 7/2) was 7/2.
 ;; $make-rat keeps the denominator positive and collapses d = 1 to an

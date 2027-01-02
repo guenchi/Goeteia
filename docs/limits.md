@@ -569,6 +569,24 @@ zero.
 `(abs -0.0)` is 0.0 (since ledger R133), as in Chez, and so is
 `(gcd -0.0 -0.0)`; every other answer of `abs` is as before.
 
+## `exact` of a complex number and of a non-number
+
+`exact` and `inexact->exact` are one procedure under two names.
+
+- **An inexact complex** is converted part by part (since ledger R144;
+  it came back unchanged before): `(exact 2.5+0.5i)` is 5/2+1/2i. An
+  imaginary part that is zero, of either sign, leaves a real:
+  `(exact 2.0+0.0i)` is 2.
+- **A part that is an infinity or a NaN** is refused as a real one is,
+  with `&assertion` and the message "no exact equivalent". The irritant
+  is the part, and the imaginary one when neither part can be converted.
+- **An argument that is not a number** is refused with `&assertion`, the
+  argument as the irritant (since ledger R147; `(exact 'a)` was `a`
+  before).
+- **The refusal names `inexact->exact`** whichever of the two was
+  called. Chez names `exact` for a value with no exact equivalent, and
+  the procedure that was called for a non-number.
+
 ## `quotient` and `remainder` of flonums
 
 `remainder` with a flonum argument is computed on the arguments' exact
