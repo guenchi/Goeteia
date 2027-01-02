@@ -616,6 +616,17 @@ Both points are damped at one rate, and that is what holds the heading steady: t
 - `gpu-gpu-timer!` — ask for GPU frame timing, AFTER `gpu-attach!`; answers `#f` where the timestamp-query feature is absent
 - `gpu-gpu-ms` — the last GPU frame time in milliseconds, resolving a few frames behind, or `#f` when no result has arrived yet
 
+## `(gfx gtao)`
+
+- `make-gtao` — the targets and programs of an ambient occlusion pass at a given size, usually half the image. Options, in order: search radius in world units (1.5), the largest radius as a fraction of the image height (0.12), how strongly thin occluders are discounted (0.6), slices per pixel (2), steps per side (4)
+- `gtao?` — is this an ambient occlusion pass?
+- `gtao-run!` — gathers visibility and near-field bounce light from depth, normals and scene color, then filters it. Takes the pass, the three texture slots, the size of those buffers, the inverse of the unjittered view-projection, the eye, the clip-space jitter x and y, and a frame number that advances the sampling pattern. It leaves one of its own targets bound and changes no blend or depth state: turn both off first
+- `gtao-apply!` — rebuilds full resolution over the bound framebuffer, weighting by depth, with the bounce multiplied by the receiving albedo. `'overlay` writes 1 - visibility to alpha, for `cmd-blend! 'premul` over a finished image; `'buffer` writes visibility, for a deferred renderer that applies it to ambient light only
+- `gtao-texture` — the filtered result at the reduced size: bounce in rgb, visibility in alpha
+- `gtao-width` — the width the pass was made at
+- `gtao-height` — the height the pass was made at
+- `gtao-shaders` — its three fragment shaders (gather, blur, apply) as `(name dialect vertex-forms fragment-forms)`, all `es100`, gather at the default slice and step counts
+
 ## `(gfx ibl)`
 
 - `ibl-brdf-lut!` — bake the split-sum BRDF lookup table once; answers the texture slot to sample with (NdotV, roughness)
@@ -978,6 +989,16 @@ This library answers how much of the target to draw; it does not build the mirro
 - `sgpu-scene?` — whether a value is a scene built by `sgl-gpu`
 - `sgpu-occlusion!` — turn the occlusion-query pass on or off for scenes drawn afterwards
 
+## `(gfx shafts)`
+
+- `make-shafts` — the target and programs of a sunlit-air pass at a given size, usually a third of the image, and an optional number of steps along each ray (32)
+- `shafts?` — is this a sunlit-air pass?
+- `shafts-run!` — marches each view ray through an even-colored medium that thins with height, reading one or two orthographic shadow maps. The medium is `#(extinction base height anisotropy range)`; a wrong shape is refused. It leaves its own target bound and changes no blend or depth state
+- `shafts-apply!` — draws the result over the bound framebuffer at full resolution, weighting by depth: scattered light in rgb, 1 - transmittance in alpha, for `cmd-blend! 'premul`
+- `shafts-texture` — the marched result at the reduced size
+- `shafts-extinction` — the extinction per unit of length for a meteorological visibility in that unit, 3.912 / V (Koschmieder: contrast falls to 2% at V)
+- `shafts-shaders` — its two fragment shaders (march, apply) as `(name dialect vertex-forms fragment-forms)`, both `es100`, march at the default step count
+
 ## `(gfx sprite)`
 
 - `atlas?` — whether a value is a glyph atlas
@@ -1036,12 +1057,35 @@ This library answers how much of the target to draw; it does not build the mirro
 - `make-stats` — the performance HUD, built after `fx-init!`: a sprite batch, a 60-frame ring of frame times, and a GPU timer when the browser exposes the extension
 - `stats-draw!` — draw the HUD for this frame -- call it LAST, since it reports the draw count and command bytes accumulated so far and its own commands would otherwise not be counted
 
+## `(gfx temporal)`
+
+- `make-temporal` — temporal anti-aliasing at a given output size from renders of a given input size, which may be smaller: upsampling. An optional last argument is the share of the history in a still pixel (0.82). An input larger than the output is refused
+- `temporal?` — is this a temporal pass?
+- `temporal-jitter` — the clip-space shift for the frame about to be drawn, as a pair; the same answer until `temporal-run!` finishes that frame
+- `temporal-phases` — how many frames the jitter takes to repeat, eight samples for each output pixel
+- `jitter-projection` — a copy of a view-projection that moves the image by a clip-space x and y at every depth
+- `temporal-run!` — mixes a frame into the history. Takes the pass, the texture slots of color, hardware depth and motion, and the inverse of the unjittered view-projection. It leaves its own target bound and changes no blend or depth state: turn both off first
+- `temporal-reset!` — forgets the history, after a cut or a jump of the camera
+- `temporal-texture` — the last finished frame: linear color in rgb, clip w in alpha and 0 for background. The slot alternates, so ask every frame
+- `motion-shader-functions` — `motion_vector(now, before, reactive)`, the value the motion texture holds, from this frame's and the last frame's clip positions, each with its own jitter. A negative reactivity marks content that flows while its vector reports rest
+- `temporal-shaders` — its one fragment shader as `(name dialect vertex-forms fragment-forms)`, `es100`
+
 ## `(gfx uastc)`
 
 - `uastc-block!` — decode one 16-byte UASTC block at `src` into 16 RGBA texels at `dst`, row-major
 - `uastc-decode!` — decode a whole UASTC image, `w` by `h`, block by block; partial edge blocks are clipped so the destination is exactly `w*h*4` bytes
 - `uastc-block-mode` — the block's mode number, read from its first byte -- the shape of everything else in it
 - `uastc-level-bytes` — how many bytes a `w` by `h` UASTC level occupies: whole 4x4 blocks in each direction, sixteen bytes each. A caller holding a buffer that claims to be such a level can compare before decoding, which is the check that refuses a level shorter than its own dimensions require
+
+## `(gfx waves)`
+
+- `make-waves` — a spectrum of sine waves: how many, the shortest and longest wavelength, the steepest slope of each, the heading they travel in radians, and how far to either side of it they spread. Lengths run geometrically; each wave moves at the speed gravity and surface tension give its length, in metres and seconds
+- `waves?` — is this a spectrum?
+- `waves-count` — how many waves it has
+- `waves-ref` — one wave as `#(kx kz amplitude omega phase)`
+- `wave-height` — the height of the surface at x, z and a time, on the CPU
+- `wave-slope` — the slope there, as a pair of dh/dx and dh/dz
+- `waves-shader-functions` — the same surface as shader forms to splice after a precision statement, the spectrum written in as constants: `wave_slope`, `wave_curvature` (hxx, hzz, hxz) and `caustic_light`, the sunlight reaching the bed relative to flat water. Each takes the width of a pixel on the surface and fades waves too short for it. The functions carry fixed names, so one shader can hold one spectrum
 
 ## `(gfx wgsl)`
 

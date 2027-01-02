@@ -1292,6 +1292,83 @@ drops the listeners without the page having to know it should. A
 stale disposer removes its own listeners but leaves the counter and
 the cleanup slot alone if a newer run has already claimed them.
 
+### Ambient light, sunlit air and water
+
+Three passes for a renderer that already has depth, normals and a sun
+shadow map.  Each is independent, and none needs WebGL 2 shader syntax.
+
+```scheme
+(define ao (make-gtao (quotient w 2) (quotient h 2)))
+(define air (make-shafts (quotient w 3) (quotient h 3)))
+;; per frame, with the scene resolved into textures and no longer bound:
+(cmd-blend! 'off) (cmd-depth! #f)
+(gtao-run! ao depth normals color w h (m4-inverse vp) eye 0.0 0.0 0)
+(shafts-run! air depth w h (m4-inverse vp) eye 0.0 0.0 0
+             shadow shadow-vp shadow shadow-vp sun-dir sun-color sky-color
+             (vector (shafts-extinction 6000.0) 0.0 14.0 0.7 110.0))
+(fx-bind-target! lit)
+(cmd-blend! 'premul)
+(gtao-apply! ao depth albedo 'overlay)
+(shafts-apply! air depth w h)
+```
+
+`lit` must not have the depth or albedo texture attached.  `'overlay`
+darkens everything in the image, direct sunlight included; a deferred
+renderer should use `'buffer` and multiply only its ambient term.
+
+`(gfx gtao)` integrates the open arc between two horizons per slice, and
+the light a blocked direction sends back is weighted by exactly the part
+of the arc it closed, so visibility and bounce never add up to more than
+an open sky.  Beside a wall it agrees with a cosine-weighted ray
+integration to within 0.02 at four slices and twelve steps; the defaults
+are two and four, meant to be averaged by a temporal filter through the
+frame number.  Depth holds no thickness: hidden surfaces neither occlude
+nor bounce.
+
+`(gfx shafts)` is single scattering, stated as weather and not
+exaggerated: beams show where the sun is ahead and something shades part
+of the ray.  `(gfx waves)` gives water normals and the caustic net they
+cast from one spectrum, so the two move together; the caustic follows one
+light path per point, so where paths cross, past the focus, it is an
+approximation.  Focus grows with curvature, and every wave has the same
+slope, so the shortest three or four decide the caustic: a wide band of
+lengths draws a regular honeycomb, many waves of similar length do not.
+
+### Temporal anti-aliasing and upsampling
+
+`(gfx temporal)` draws each frame a fraction of a pixel aside and keeps
+what earlier frames saw.  With equal sizes that is anti-aliasing; with a
+smaller input it recovers detail no single input frame holds.
+
+```scheme
+(define ta (make-temporal w h (quotient (* w 2) 3) (quotient (* h 2) 3)))
+;; per frame
+(define j (temporal-jitter ta))
+(define vp (jitter-projection still-vp (car j) (cdr j)))
+;; draw the scene with vp into color, depth and motion, then
+(cmd-blend! 'off) (cmd-depth! #f)
+(temporal-run! ta color depth motion (m4-inverse still-vp))
+(grade-run! grade (temporal-texture ta) #f 'aces 1.0 w h)
+;; and keep vp: the next frame's vertex shader needs it as the previous one
+```
+
+The scene writes `motion_vector` (from `motion-shader-functions`) to a
+float texture.  Its two clip positions are this frame's vertex under
+`vp`, and the same vertex where it was under the last frame's `vp`; for
+a surface that does not move, only the matrix differs.
+
+Three things decide whether it looks right:
+
+- **The vector must follow what the eye follows.**  Through clear water
+  that is the bed, and in a mirror it is the image, not the surface.
+- **Flowing content without a vector needs a negative reactivity.**
+  Otherwise the input grid appears in it.
+- **Post-processing comes after.**  The filter expects linear radiance,
+  and film grain or a vignette would be accumulated with the scene.
+
+Background keeps no history, so silhouettes against an undrawn sky are
+smoothed within one frame only.
+
 ### `(gfx post)` — two ACES curves
 
 `grade-run!` offers two tone curves under the ACES name, and they are
